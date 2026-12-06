@@ -1,3 +1,5 @@
+const BASE = import.meta.env.BASE_URL || './';
+
 export const DOCUMENT_DEFAULT_CORNERS = [
   [0.34, 0.082],
   [0.916, 0.382],
@@ -18,7 +20,7 @@ export const SAMPLE_PHOTOS = [
     title: 'Limestone Pavilion',
     subtitle: 'Architectural Photo',
     category: 'Architectural Photo',
-    src: '/samples/pavilion.jpg',
+    src: `${BASE}samples/pavilion.jpg`,
     recommendedWorkflow: 'filters',
     defaultCorners: [
       [0.08, 0.04],
@@ -32,7 +34,7 @@ export const SAMPLE_PHOTOS = [
     title: 'Studio Portrait',
     subtitle: 'Rich Color Portrait',
     category: 'Color Portrait',
-    src: '/samples/portrait-studio.jpg',
+    src: `${BASE}samples/portrait-studio.jpg`,
     recommendedWorkflow: 'mood',
     defaultCorners: FULL_FRAME_CORNERS,
   },
@@ -41,7 +43,7 @@ export const SAMPLE_PHOTOS = [
     title: 'Tilted Scan',
     subtitle: 'Document Sheet',
     category: 'Document Scan',
-    src: '/samples/document-scan.jpg',
+    src: `${BASE}samples/document-scan.jpg`,
     recommendedWorkflow: 'transform',
     defaultCorners: DOCUMENT_DEFAULT_CORNERS,
   },
@@ -50,7 +52,7 @@ export const SAMPLE_PHOTOS = [
     title: 'Prism & Calla',
     subtitle: 'Optical Still Life',
     category: 'Still Life',
-    src: '/samples/prism-flora.jpg',
+    src: `${BASE}samples/prism-flora.jpg`,
     recommendedWorkflow: 'adjust',
     defaultCorners: FULL_FRAME_CORNERS,
   },
@@ -117,25 +119,25 @@ export const MOOD_PRESETS_META = [
   {
     id: 'warm-analog',
     label: 'Warm Analog',
-    src: '/moods/warm-analog.jpg',
+    src: `${BASE}moods/warm-analog.jpg`,
     swatches: ['#D97757', '#E7B183', '#5E3B33'],
   },
   {
     id: 'nordic-matte',
     label: 'Nordic Matte',
-    src: '/moods/nordic-matte.jpg',
+    src: `${BASE}moods/nordic-matte.jpg`,
     swatches: ['#94A3B8', '#CBD5E1', '#475569'],
   },
   {
     id: 'golden-hour',
     label: 'Golden Hour',
-    src: '/moods/golden-hour.jpg',
+    src: `${BASE}moods/golden-hour.jpg`,
     swatches: ['#F59E0B', '#FBBF24', '#92400E'],
   },
   {
     id: 'crisp-editorial',
     label: 'Crisp Editorial',
-    src: '/moods/crisp-editorial.jpg',
+    src: `${BASE}moods/crisp-editorial.jpg`,
     swatches: ['#E2E8F0', '#8B5CF6', '#1E293B'],
   },
 ];

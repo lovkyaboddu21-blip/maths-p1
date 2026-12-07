@@ -30,7 +30,7 @@ export async function readImageBuffer(buffer, options = {}) {
     throw err;
   }
 
-  const maxDim = Math.max(64, Math.min(1800, Number(options.maxDim ?? 840)));
+  const maxDim = Math.max(64, Math.min(3840, Number(options.maxDim ?? 1440)));
 
   let metadata;
   try {
@@ -63,20 +63,28 @@ export async function readImageBuffer(buffer, options = {}) {
   };
 
   if (Number.isFinite(explicitW) && explicitW >= 32 && Number.isFinite(explicitH) && explicitH >= 32) {
-    resizeOpts.width = Math.min(2400, Math.round(explicitW));
-    resizeOpts.height = Math.min(2400, Math.round(explicitH));
+    resizeOpts.width = Math.min(3840, Math.round(explicitW));
+    resizeOpts.height = Math.min(3840, Math.round(explicitH));
     resizeOpts.fit = options.exactDimensions ? 'fill' : 'inside';
     resizeOpts.withoutEnlargement = false;
   } else if (Number.isFinite(explicitW) && explicitW >= 32) {
-    resizeOpts.width = Math.min(2400, Math.round(explicitW));
+    resizeOpts.width = Math.min(3840, Math.round(explicitW));
+    resizeOpts.withoutEnlargement = false;
   } else if (Number.isFinite(explicitH) && explicitH >= 32) {
-    resizeOpts.height = Math.min(2400, Math.round(explicitH));
-  } else if (Number.isFinite(explicitScale) && explicitScale > 0 && explicitScale <= 1.0) {
-    const cappedMax = Math.max(maxDim, 1600);
-    const baseRatio = Math.min(1, cappedMax / Math.max(originalWidth, originalHeight));
-    const effectiveScale = explicitScale * baseRatio;
-    resizeOpts.width = Math.max(48, Math.round(originalWidth * effectiveScale));
-    resizeOpts.height = Math.max(48, Math.round(originalHeight * effectiveScale));
+    resizeOpts.height = Math.min(3840, Math.round(explicitH));
+    resizeOpts.withoutEnlargement = false;
+  } else if (Number.isFinite(explicitScale) && explicitScale > 0 && explicitScale <= 3.0) {
+    if (explicitScale > 1.0) {
+      resizeOpts.width = Math.min(3840, Math.round(originalWidth * explicitScale));
+      resizeOpts.height = Math.min(3840, Math.round(originalHeight * explicitScale));
+      resizeOpts.withoutEnlargement = false;
+    } else {
+      const cappedMax = Math.max(maxDim, 1440);
+      const baseRatio = Math.min(1, cappedMax / Math.max(originalWidth, originalHeight));
+      const effectiveScale = explicitScale * baseRatio;
+      resizeOpts.width = Math.max(48, Math.round(originalWidth * effectiveScale));
+      resizeOpts.height = Math.max(48, Math.round(originalHeight * effectiveScale));
+    }
   } else {
     resizeOpts.width = maxDim;
     resizeOpts.height = maxDim;

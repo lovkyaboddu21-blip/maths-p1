@@ -9,7 +9,7 @@ import BrandMark from '../components/BrandMark';
 
 export default function HomePage() {
   const [showIntroScene, setShowIntroScene] = useState(true);
-  const [activeTool, setActiveTool] = useState('enhance');
+  const [activeTool, setActiveTool] = useState('adjust');
   const [activePhoto, setActivePhoto] = useState(SAMPLE_PHOTOS[0]);
   const [uploadedPhotos, setUploadedPhotos] = useState([]);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -42,16 +42,6 @@ export default function HomePage() {
     setActivePhoto(newSample);
   }, []);
 
-  const handleNavigate = useCallback((e, href) => {
-    e.preventDefault();
-    if (href === '#explore') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    const target = document.querySelector(href);
-    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, []);
-
   const handleToggleCanvas = useCallback(() => {
     setIsExpanded((prev) => {
       const next = !prev;
@@ -79,8 +69,6 @@ export default function HomePage() {
           <Navbar
             isExpanded={isExpanded}
             onToggleCanvas={handleToggleCanvas}
-            onNavigate={handleNavigate}
-            onOpen3DIntro={() => setShowIntroScene(true)}
           />
 
           <motion.main
@@ -102,30 +90,14 @@ export default function HomePage() {
           </motion.main>
 
           <footer className="max-w-6xl mx-auto px-4 sm:px-8 pb-10 pt-2">
-            <div className="liquid-glass rounded-full px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-[13px] text-slate-600">
-              <div className="flex items-center gap-2.5 font-display font-bold text-slate-900">
+            <div className="liquid-glass rounded-full px-6 py-4 flex items-center justify-center text-[13px] text-slate-600">
+              <div className="flex flex-wrap items-center justify-center gap-2.5 font-display font-bold text-slate-900">
                 <BrandMark className="w-6 h-6" />
                 <span>MatrixVision Studio</span>
                 <span className="text-slate-400 font-normal">&bull;</span>
                 <span className="font-sans font-normal text-slate-500">
                   Interactive Image Processing &amp; Matrix Representation
                 </span>
-              </div>
-
-              <div className="flex items-center gap-5">
-                <button
-                  type="button"
-                  onClick={() => setShowIntroScene(true)}
-                  className="hover:text-slate-950 transition-colors cursor-pointer"
-                >
-                  3D Intro
-                </button>
-                <a href="#explore" onClick={(e) => handleNavigate(e, '#explore')} className="hover:text-slate-950 transition-colors">
-                  Studio
-                </a>
-                <a href="#insights" onClick={(e) => handleNavigate(e, '#insights')} className="hover:text-slate-950 transition-colors">
-                  Insights
-                </a>
               </div>
             </div>
           </footer>

@@ -45,36 +45,46 @@ export const SAMPLE_PHOTOS = [
 
 export const STUDIO_TOOLS = [
   {
+    id: 'adjust',
+    label: 'Adjust & Tone',
+    tagline: 'Fine-tune brightness, contrast, color saturation, and auto histogram levels.',
+  },
+  {
     id: 'enhance',
-    label: 'Enhance & Edges',
-    tagline: 'Sharpen details, smooth camera grain, or extract crisp architectural edges.',
-    modelName: '3×3 Spatial Convolution Kernel & Contrast Normalization',
-    processSummary: 'Applies sliding-window matrix inner products and luminance percentile scaling.',
-    benefitSummary: 'Sharpens text and blurred details, removes grain, and isolates structural edges cleanly.',
+    label: 'Filters & Look',
+    tagline: 'Apply studio photo filters: Crisp HD, Vivid Color, Portrait Glow, Warm Sun, Cool Matte, Sepia, B&W, and Denoise.',
   },
   {
     id: 'transform',
-    label: 'Perspective & Transform',
-    tagline: 'Straighten tilted documents using 4 corner pins or rotate, scale, and mirror frames.',
-    modelName: '3×3 Homography & 2×2 Affine Transformation Matrix',
-    processSummary: 'Solves an 8×8 linear coordinate system with inverse bilinear pixel interpolation.',
-    benefitSummary: 'Converts crooked phone scans and angled walls into flat, distortion-free views.',
+    label: 'Geometry & Crop',
+    tagline: 'Straighten tilted shots with 4 corner pins, rotate, mirror horizontally, or zoom.',
   },
   {
     id: 'compress',
     label: 'Resize & Compress',
-    tagline: 'Select an exact output resolution and shrink image weight cleanly in WebP or JPEG.',
-    modelName: 'Rank-k SVD & 8×8 2D-DCT Matrix Approximation',
-    processSummary: 'Retains top singular values and low-frequency DCT energy while pruning high-frequency noise.',
-    benefitSummary: 'Shrinks file sizes up to 95% for fast loading while preserving crisp visual quality.',
+    tagline: 'Increase or reduce image resolution (up to 4K) and shrink size in WebP, JPEG, or PNG.',
+  },
+  {
+    id: 'inpaint',
+    label: 'Clean & Erase',
+    tagline: 'Brush over watermarks, dates, or marks to reconstruct pixels cleanly via Laplace matrix inpainting.',
   },
 ];
 
 export const ENHANCE_PRESETS = [
-  { id: 'sharpen', label: 'Crisp Sharpen' },
-  { id: 'sobel', label: 'Edge Detection' },
-  { id: 'line_art', label: 'Ink Sketch' },
-  { id: 'gaussian', label: 'Denoise Smooth' },
+  { id: 'auto_enhance', label: 'Auto Enhance' },
+  { id: 'sharpen', label: 'Crisp HD' },
+  { id: 'vivid_hdr', label: 'Vivid' },
+  { id: 'portrait_glow', label: 'Portrait Glow' },
+  { id: 'cinematic', label: 'Cinematic' },
+  { id: 'airy_clean', label: 'Clean Airy' },
+  { id: 'golden_warm', label: 'Warm Sun' },
+  { id: 'cool_matte', label: 'Cool Matte' },
+  { id: 'film_fade', label: 'Film Fade' },
+  { id: 'low_light', label: 'Low Light' },
+  { id: 'sepia', label: 'Sepia' },
+  { id: 'bw_editorial', label: 'B&W' },
+  { id: 'gaussian', label: 'Denoise' },
 ];
 
-export const RESOLUTION_PRESET_WIDTHS = [1920, 1280, 1080, 800, 640, 480, 320];
+export const RESOLUTION_PRESET_WIDTHS = [2560, 1920, 1280, 1080, 800, 640, 480, 320];

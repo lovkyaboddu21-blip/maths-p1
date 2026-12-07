@@ -1,17 +1,19 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Sparkles, Compass, Layers } from 'lucide-react';
+import { SlidersHorizontal, Sparkles, Compass, Layers, Eraser } from 'lucide-react';
 import { STUDIO_TOOLS } from '../data/samples';
 
 const TOOL_ICONS = {
+  adjust: SlidersHorizontal,
   enhance: Sparkles,
   transform: Compass,
   compress: Layers,
+  inpaint: Eraser,
 };
 
 export default function EffectDock({ activeTool, onSelectTool }) {
   return (
-    <div className="mt-4 flex justify-center">
+    <div className="mb-2.5 flex justify-center">
       <div className="liquid-glass-elevated rounded-full p-1.5 flex items-center gap-1 overflow-x-auto max-w-full">
         {STUDIO_TOOLS.map((tool) => {
           const Icon = TOOL_ICONS[tool.id];
@@ -25,7 +27,7 @@ export default function EffectDock({ activeTool, onSelectTool }) {
               whileHover={{ y: -1 }}
               whileTap={{ scale: 0.97 }}
               transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-              className={`relative px-4 sm:px-5 py-2.5 rounded-full flex items-center gap-2 text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+              className={`relative px-3.5 sm:px-4.5 py-2 rounded-full flex items-center gap-1.5 text-[12.5px] sm:text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                 isActive ? 'text-slate-950' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -37,7 +39,7 @@ export default function EffectDock({ activeTool, onSelectTool }) {
                 />
               )}
               <Icon
-                className={`w-4 h-4 transition-colors ${
+                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 transition-colors ${
                   isActive ? 'text-violet-600' : 'text-slate-500'
                 }`}
               />

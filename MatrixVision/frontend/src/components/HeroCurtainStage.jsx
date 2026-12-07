@@ -11,8 +11,9 @@ import {
   ImagePlus,
   Undo2,
   Redo2,
-  Eye,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   FlipHorizontal2,
 } from 'lucide-react';
 import {
@@ -27,10 +28,12 @@ import {
   transformImageRequest,
   enhanceImageRequest,
   compressImageRequest,
+  inpaintImageRequest,
   executePipelineRequest,
 } from '../api/visionApi';
 import EffectDock from './EffectDock';
 import PerspectivePinsOverlay from './PerspectivePinsOverlay';
+import WatermarkBrushOverlay from './WatermarkBrushOverlay';
 import ImageInsightsStrip from './ImageInsightsStrip';
 import useEditHistory from '../hooks/useEditHistory';
 
@@ -49,6 +52,7 @@ export default function HeroCurtainStage({
 }) {
   const fileInputRef = useRef(null);
   const frameRef = useRef(null);
+  const photoBoxRef = useRef(null);
   const isDraggingSplitRef = useRef(false);
   const lastValidPhotoRef = useRef(activePhoto);
 
@@ -57,8 +61,11 @@ export default function HeroCurtainStage({
   const abortControllerRef = useRef(null);
   const debounceTimerRef = useRef(null);
   const shimmerTimerRef = useRef(null);
+  const filterStripRef = useRef(null);
+  const origWidthRef = useRef(1280);
+  const origHeightRef = useRef(854);
 
-  const [splitPercent, setSplitPercent] = useState(50);
+  const [splitPercent, setSplitPercent] = useState(0);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [processedBase64, setProcessedBase64] = useState('');
@@ -72,13 +79,19 @@ export default function HeroCurtainStage({
   // Live Stage Insights
   const [insights, setInsights] = useState(null);
   const [fileSize, setFileSize] = useState(null);
-  const [activeStages, setActiveStages] = useState(['Read', 'Enhance', 'Analyze']);
+  const [naturalDims, setNaturalDims] = useState({ w: 1264, h: 848 });
 
-  // Tool 1: Enhance & Edges
+  // Tool 1: Adjust & Tone
+  const [brightness, setBrightness] = useState(0);
+  const [contrast, setContrast] = useState(0);
+  const [saturation, setSaturation] = useState(1.0);
+  const [autoLevels, setAutoLevels] = useState(false);
+
+  // Tool 2: Filters & Edges
   const [enhancePreset, setEnhancePreset] = useState('sharpen');
   const [enhanceStrength, setEnhanceStrength] = useState(1.0);
 
-  // Tool 2: Perspective & Transform
+  // Tool 3: Geometry & Crop
   const [transformTab, setTransformTab] = useState('deskew');
   const [corners, setCorners] = useState(
     activePhoto?.defaultCorners || FULL_FRAME_CORNERS
@@ -86,15 +99,22 @@ export default function HeroCurtainStage({
   const [cleanScan, setCleanScan] = useState(true);
   const [rotate90Deg, setRotate90Deg] = useState(0);
   const [affineAngle, setAffineAngle] = useState(0);
+  const [affineScale, setAffineScale] = useState(1.0);
   const [affineFlip, setAffineFlip] = useState(false);
 
-  // Tool 3: Resize & Compress
-  const [optimizerQuality, setOptimizerQuality] = useState(74);
+  // Tool 4: Resize & Compress
+  const [optimizerQuality, setOptimizerQuality] = useState(78);
   const [optimizerFormat, setOptimizerFormat] = useState('webp');
   const [resolutionPreset, setResolutionPreset] = useState('original');
-  const [customWidthDraft, setCustomWidthDraft] = useState('800');
-  const [customHeightDraft, setCustomHeightDraft] = useState('600');
-  const [appliedCustomRes, setAppliedCustomRes] = useState({ width: 800, height: 600 });
+  const [customWidthDraft, setCustomWidthDraft] = useState('1920');
+  const [customHeightDraft, setCustomHeightDraft] = useState('1280');
+  const [appliedCustomRes, setAppliedCustomRes] = useState({ width: 1920, height: 1280 });
+
+  // Tool 5: Clean & Erase (Matrix Inpainting)
+  const [inpaintMode, setInpaintMode] = useState('brush');
+  const [brushSizePx, setBrushSizePx] = useState(36);
+  const [inpaintSensitivity, setInpaintSensitivity] = useState(1.0);
+  const [inpaintStrokes, setInpaintStrokes] = useState([]);
 
   const {
     canUndo,
@@ -109,19 +129,13 @@ export default function HeroCurtainStage({
   useEffect(() => {
     setCorners(activePhoto?.defaultCorners || FULL_FRAME_CORNERS);
     setRotate90Deg(0);
+    setAffineScale(1.0);
     setResolutionPreset('original');
+    setInpaintStrokes([]);
     if (activePhoto?.id === 'document-scan') {
       setTransformTab('deskew');
     }
   }, [activePhoto]);
-
-  useEffect(() => {
-    if (activeTool === 'transform') {
-      setSplitPercent((prev) => (prev < 10 || prev > 38 ? 22 : prev));
-    } else {
-      setSplitPercent((prev) => (prev < 24 ? 50 : prev));
-    }
-  }, [activeTool]);
 
   const applyHistoryEntry = useCallback(
     (entry) => {
@@ -130,12 +144,20 @@ export default function HeroCurtainStage({
       if (entry.effect && entry.effect !== activeTool) {
         onSelectTool(entry.effect);
       }
+      if (typeof p.brightness === 'number') setBrightness(p.brightness);
+      if (typeof p.contrast === 'number') setContrast(p.contrast);
+      if (typeof p.saturation === 'number') setSaturation(p.saturation);
+      if (typeof p.autoLevels === 'boolean') setAutoLevels(p.autoLevels);
       if (p.enhancePreset) setEnhancePreset(p.enhancePreset);
       if (typeof p.enhanceStrength === 'number') setEnhanceStrength(p.enhanceStrength);
       if (p.corners) setCorners(p.corners);
       if (typeof p.affineAngle === 'number') setAffineAngle(p.affineAngle);
+      if (typeof p.affineScale === 'number') setAffineScale(p.affineScale);
       if (typeof p.optimizerQuality === 'number') setOptimizerQuality(p.optimizerQuality);
       if (p.resolutionPreset) setResolutionPreset(p.resolutionPreset);
+      if (p.inpaintMode) setInpaintMode(p.inpaintMode);
+      if (typeof p.inpaintSensitivity === 'number') setInpaintSensitivity(p.inpaintSensitivity);
+      if (Array.isArray(p.inpaintStrokes)) setInpaintStrokes(p.inpaintStrokes);
       if (entry.imageBase64) setProcessedBase64(entry.imageBase64);
       setTimeout(() => finishRestore(), 60);
     },
@@ -157,17 +179,25 @@ export default function HeroCurtainStage({
   }, [popRedo, applyHistoryEntry, onNotify]);
 
   const handleReset = useCallback(() => {
+    setBrightness(0);
+    setContrast(0);
+    setSaturation(1.0);
+    setAutoLevels(false);
     setEnhancePreset('sharpen');
     setEnhanceStrength(1.0);
     setCorners(activePhoto?.defaultCorners || FULL_FRAME_CORNERS);
     setCleanScan(true);
     setRotate90Deg(0);
     setAffineAngle(0);
+    setAffineScale(1.0);
     setAffineFlip(false);
-    setOptimizerQuality(74);
+    setOptimizerQuality(78);
     setOptimizerFormat('webp');
     setResolutionPreset('original');
-    setSplitPercent(activeTool === 'transform' ? 22 : 50);
+    setInpaintMode('brush');
+    setInpaintSensitivity(1.0);
+    setInpaintStrokes([]);
+    setSplitPercent(0);
     onNotify?.('Reset to default settings', 'sparkle');
   }, [activePhoto, activeTool, onNotify]);
 
@@ -178,6 +208,7 @@ export default function HeroCurtainStage({
       if (tag === 'TEXTAREA' || tag === 'SELECT') return;
 
       if (e.code === 'Space') {
+        if (tag === 'BUTTON') e.target?.blur?.();
         e.preventDefault();
         setIsPeekingOriginal(true);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -191,7 +222,14 @@ export default function HeroCurtainStage({
     };
 
     const onKeyUp = (e) => {
-      if (e.code === 'Space') setIsPeekingOriginal(false);
+      if (e.code === 'Space') {
+        const tag = e.target?.tagName;
+        if ((tag === 'INPUT' && e.target.type !== 'range') || tag === 'TEXTAREA' || tag === 'SELECT') {
+          return;
+        }
+        e.preventDefault();
+        setIsPeekingOriginal(false);
+      }
     };
     const onBlur = () => setIsPeekingOriginal(false);
 
@@ -267,9 +305,16 @@ export default function HeroCurtainStage({
         setOutputFormat(resolvedFormat);
         attachImageToLatest(res.imageBase64);
       }
-      if (res?.insights) setInsights(res.insights);
+      if (res?.insights) {
+        setInsights(res.insights);
+        if (res.insights.dimensions?.originalWidth) {
+          origWidthRef.current = res.insights.dimensions.originalWidth;
+        }
+        if (res.insights.dimensions?.originalHeight) {
+          origHeightRef.current = res.insights.dimensions.originalHeight;
+        }
+      }
       if (res?.fileSize) setFileSize({ ...res.fileSize, format: resolvedFormat });
-      if (res?.stagesExecuted) setActiveStages(res.stagesExecuted);
     },
     [attachImageToLatest]
   );
@@ -283,6 +328,10 @@ export default function HeroCurtainStage({
       effect: activeTool,
       params: {
         photoId: activePhoto?.id,
+        brightness,
+        contrast,
+        saturation,
+        autoLevels,
         enhancePreset,
         enhanceStrength,
         transformTab,
@@ -290,11 +339,15 @@ export default function HeroCurtainStage({
         cleanScan,
         rotate90Deg,
         affineAngle,
+        affineScale,
         affineFlip,
         optimizerQuality,
         optimizerFormat,
         resolutionPreset,
         appliedCustomRes,
+        inpaintMode,
+        inpaintSensitivity,
+        inpaintStrokes,
       },
     });
 
@@ -302,7 +355,22 @@ export default function HeroCurtainStage({
     clearTimeout(debounceTimerRef.current);
 
     debounceTimerRef.current = setTimeout(() => {
-      if (activeTool === 'enhance') {
+      if (activeTool === 'adjust') {
+        runBackendTask(async (signal) => {
+          const res = await enhanceImageRequest(
+            source,
+            {
+              mode: 'tone_adjust',
+              brightness,
+              contrast,
+              saturation,
+              autoLevels,
+            },
+            signal
+          );
+          syncInsightsResponse(res);
+        });
+      } else if (activeTool === 'enhance') {
         runBackendTask(async (signal) => {
           const res = await enhanceImageRequest(
             source,
@@ -339,7 +407,7 @@ export default function HeroCurtainStage({
               source,
               {
                 angleDeg: affineAngle,
-                scale: 1,
+                scale: affineScale,
                 flipX: affineFlip,
               },
               signal
@@ -348,20 +416,31 @@ export default function HeroCurtainStage({
           });
         }
       } else if (activeTool === 'compress') {
-        const mappedRank = Math.round(10 + ((optimizerQuality - 35) / 57) * 30);
-        const mappedDct = Number((0.55 + ((optimizerQuality - 35) / 57) * 0.4).toFixed(2));
+        const origW = origWidthRef.current || 1280;
+        const mappedRank = Math.round(12 + ((optimizerQuality - 35) / 60) * 32);
+        const mappedDct = Number((0.55 + ((optimizerQuality - 35) / 60) * 0.43).toFixed(2));
         const compParams = {
           rank: mappedRank,
           quality: optimizerQuality,
           dctRetention: mappedDct,
           format: optimizerFormat,
+          skipSvd: optimizerFormat === 'png',
         };
         if (resolutionPreset === 'original') {
           compParams.resolutionScale = 1;
+        } else if (resolutionPreset.startsWith('scale:')) {
+          const scaleFactor = Number(resolutionPreset.split(':')[1]) || 1;
+          compParams.resolutionScale = scaleFactor;
+          if (scaleFactor > 1) compParams.skipSvd = true;
+        } else if (resolutionPreset.startsWith('width:')) {
+          const tw = Number(resolutionPreset.split(':')[1]) || origW;
+          compParams.targetWidth = tw;
+          if (tw > origW) compParams.skipSvd = true;
         } else if (resolutionPreset === 'custom') {
           compParams.targetWidth = appliedCustomRes.width;
           compParams.targetHeight = appliedCustomRes.height;
           compParams.exactDimensions = true;
+          if (appliedCustomRes.width > origW) compParams.skipSvd = true;
         } else {
           compParams.targetWidth = Number(resolutionPreset);
         }
@@ -370,6 +449,19 @@ export default function HeroCurtainStage({
           const res = await compressImageRequest(source, compParams, signal);
           syncInsightsResponse(res, optimizerFormat);
         });
+      } else if (activeTool === 'inpaint') {
+        runBackendTask(async (signal) => {
+          const res = await inpaintImageRequest(
+            source,
+            {
+              mode: inpaintMode,
+              strokes: inpaintStrokes,
+              sensitivity: inpaintSensitivity,
+            },
+            signal
+          );
+          syncInsightsResponse(res);
+        });
       }
     }, delayMs);
 
@@ -377,6 +469,10 @@ export default function HeroCurtainStage({
   }, [
     activePhoto,
     activeTool,
+    brightness,
+    contrast,
+    saturation,
+    autoLevels,
     enhancePreset,
     enhanceStrength,
     transformTab,
@@ -384,11 +480,15 @@ export default function HeroCurtainStage({
     cleanScan,
     rotate90Deg,
     affineAngle,
+    affineScale,
     affineFlip,
     optimizerQuality,
     optimizerFormat,
     resolutionPreset,
     appliedCustomRes,
+    inpaintMode,
+    inpaintSensitivity,
+    inpaintStrokes,
     isSliderScrubbing,
     runBackendTask,
     pushState,
@@ -398,8 +498,9 @@ export default function HeroCurtainStage({
   const updateSplitFromClientX = useCallback((clientX) => {
     if (!frameRef.current) return;
     const rect = frameRef.current.getBoundingClientRect();
-    const pct = ((clientX - rect.left) / Math.max(rect.width, 1)) * 100;
-    setSplitPercent(Math.max(0, Math.min(100, pct)));
+    const rawPct = ((clientX - rect.left) / Math.max(rect.width, 1)) * 100;
+    const pct = rawPct < 1.5 ? 0 : Math.min(100, rawPct);
+    setSplitPercent(pct);
   }, []);
 
   const handleSplitPointerDown = (e) => {
@@ -473,15 +574,21 @@ export default function HeroCurtainStage({
   };
 
   const activeMeta = STUDIO_TOOLS.find((t) => t.id === activeTool) || STUDIO_TOOLS[0];
-  const effectiveSplit = isPeekingOriginal ? 100 : splitPercent;
   const downloadLabel = `Download ${(outputFormat === 'jpeg' ? 'jpg' : outputFormat || 'png').toUpperCase()}`;
+  const stageW = insights?.dimensions?.width || naturalDims.w || 1264;
+  const stageH = insights?.dimensions?.height || naturalDims.h || 848;
+  const stageRatio = Math.max(0.25, Math.min(4, stageW / Math.max(1, stageH)));
+  const isPortrait = stageRatio < 1.05;
+  const frameAspect = isPortrait ? '3 / 2' : `${stageW} / ${stageH}`;
+  const needsMatBackdrop = isPortrait;
+  const imageFitClass = isPortrait ? 'object-contain' : 'object-cover';
 
   return (
     <section
       id="explore"
       ref={stageContainerRef}
-      className={`relative pt-8 sm:pt-10 pb-14 px-4 sm:px-8 transition-all duration-500 ${
-        isExpanded ? 'pt-4 pb-10' : ''
+      className={`relative pt-4 sm:pt-5 pb-12 px-4 sm:px-8 transition-all duration-500 ${
+        isExpanded ? 'pt-3 pb-10' : ''
       }`}
     >
       {/* Subtle Ambient Lighting */}
@@ -510,18 +617,18 @@ export default function HeroCurtainStage({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, height: 0, marginBottom: 0 }}
             transition={{ type: 'spring', stiffness: 320, damping: 30 }}
-            className="max-w-4xl mx-auto text-center mb-6 sm:mb-7"
+            className="max-w-4xl mx-auto text-center mb-4 sm:mb-5"
           >
-            <h1 className="font-display text-[34px] sm:text-[48px] lg:text-[54px] font-extrabold tracking-[-0.03em] leading-[1.06] text-[#0F172A]">
+            <h1 className="font-display text-[30px] sm:text-[42px] lg:text-[46px] font-extrabold tracking-[-0.03em] leading-[1.06] text-[#0F172A]">
               MatrixVision Studio
             </h1>
 
-            <p className="mt-2.5 max-w-2xl mx-auto text-[15px] sm:text-[16.5px] text-slate-600 leading-relaxed font-normal">
+            <p className="mt-1.5 max-w-2xl mx-auto text-[14px] sm:text-[15.5px] text-slate-600 leading-relaxed font-normal">
               {activeMeta.tagline}
             </p>
 
             {/* Upload Button & Sample Switcher */}
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+            <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2.5">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -594,8 +701,479 @@ export default function HeroCurtainStage({
         )}
       </AnimatePresence>
 
-      {/* Main Before/After Canvas + Clean Process Dock + Insights */}
-      <div className={`${isExpanded ? 'max-w-6xl' : 'max-w-5xl'} mx-auto`}>
+      {/* Image Processing Tools + Before/After Canvas + Insights */}
+      <div className={`${isExpanded ? 'max-w-6xl' : 'max-w-4xl'} mx-auto`}>
+        {/* Clean 4-Tool Dock Above Canvas */}
+        <EffectDock activeTool={activeTool} onSelectTool={onSelectTool} />
+
+        {/* Clean Single-Row Active Tool Controls */}
+        <div className="mb-3 flex justify-center min-h-[46px]">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeTool}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+              className="liquid-glass rounded-full px-4 py-2 flex flex-wrap items-center justify-center gap-3 max-w-full"
+            >
+              {activeTool === 'adjust' && (
+                <>
+                  <label className="flex items-center gap-2 text-[12px] font-medium text-slate-700">
+                    <span>Brightness</span>
+                    <input
+                      type="range"
+                      min="-60"
+                      max="60"
+                      step="2"
+                      value={brightness}
+                      onChange={(e) => {
+                        setIsSliderScrubbing(true);
+                        setBrightness(parseInt(e.target.value, 10));
+                      }}
+                      className="glass-slider w-20 sm:w-24"
+                    />
+                    <span className="w-7 text-right text-[11px] font-semibold text-slate-500 tabular-nums">
+                      {brightness > 0 ? `+${brightness}` : brightness}
+                    </span>
+                  </label>
+
+                  <label className="flex items-center gap-2 text-[12px] font-medium text-slate-700">
+                    <span>Contrast</span>
+                    <input
+                      type="range"
+                      min="-40"
+                      max="80"
+                      step="2"
+                      value={contrast}
+                      onChange={(e) => {
+                        setIsSliderScrubbing(true);
+                        setContrast(parseInt(e.target.value, 10));
+                      }}
+                      className="glass-slider w-20 sm:w-24"
+                    />
+                    <span className="w-7 text-right text-[11px] font-semibold text-slate-500 tabular-nums">
+                      {contrast > 0 ? `+${contrast}` : contrast}
+                    </span>
+                  </label>
+
+                  <label className="flex items-center gap-2 text-[12px] font-medium text-slate-700">
+                    <span>Saturation</span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="2"
+                      step="0.05"
+                      value={saturation}
+                      onChange={(e) => {
+                        setIsSliderScrubbing(true);
+                        setSaturation(parseFloat(e.target.value));
+                      }}
+                      className="glass-slider w-20 sm:w-24"
+                    />
+                    <span className="w-9 text-right text-[11px] font-semibold text-slate-500 tabular-nums">
+                      {Math.round(saturation * 100)}%
+                    </span>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => setAutoLevels((v) => !v)}
+                    className={`px-3.5 py-1 rounded-full text-[12px] font-semibold transition-all cursor-pointer ${
+                      autoLevels
+                        ? 'bg-slate-900 text-white shadow-sm'
+                        : 'bg-white/75 text-slate-700 hover:bg-white'
+                    }`}
+                  >
+                    Auto Levels
+                  </button>
+                </>
+              )}
+
+              {activeTool === 'enhance' && (
+                <>
+                  <div className="flex items-center gap-1 max-w-full">
+                    <button
+                      type="button"
+                      aria-label="Scroll filters left"
+                      onClick={() => filterStripRef.current?.scrollBy({ left: -200, behavior: 'smooth' })}
+                      className="p-1 rounded-full bg-white/75 hover:bg-white text-slate-600 shadow-2xs cursor-pointer shrink-0"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <div
+                      ref={filterStripRef}
+                      className="flex items-center gap-1 bg-white/50 rounded-full p-0.5 border border-white/80 overflow-x-auto max-w-[min(560px,64vw)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    >
+                      {ENHANCE_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => setEnhancePreset(preset.id)}
+                          className={`px-3 py-1 rounded-full text-[12px] font-medium whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                            enhancePreset === preset.id
+                              ? 'bg-white text-slate-950 shadow-sm font-semibold'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Scroll filters right"
+                      onClick={() => filterStripRef.current?.scrollBy({ left: 200, behavior: 'smooth' })}
+                      className="p-1 rounded-full bg-white/75 hover:bg-white text-slate-600 shadow-2xs cursor-pointer shrink-0"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <label className="flex items-center gap-2 text-[12px] font-medium text-slate-700 pl-1">
+                    <span>Strength</span>
+                    <input
+                      type="range"
+                      min="0.4"
+                      max="1.8"
+                      step="0.05"
+                      value={enhanceStrength}
+                      onChange={(e) => {
+                        setIsSliderScrubbing(true);
+                        setEnhanceStrength(parseFloat(e.target.value));
+                      }}
+                      className="glass-slider w-20 sm:w-24"
+                    />
+                  </label>
+                </>
+              )}
+
+              {activeTool === 'transform' && (
+                <>
+                  <div className="flex items-center gap-1 bg-white/55 rounded-full p-0.5 border border-white/80">
+                    {[
+                      { id: 'deskew', label: '4-Corner Straighten' },
+                      { id: 'affine', label: 'Rotate, Zoom & Mirror' },
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setTransformTab(tab.id)}
+                        className={`px-3 py-1 rounded-full text-[12px] font-semibold cursor-pointer ${
+                          transformTab === tab.id
+                            ? 'bg-white text-slate-950 shadow-sm'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {transformTab === 'deskew' ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCorners(activePhoto?.defaultCorners || DOCUMENT_DEFAULT_CORNERS)
+                        }
+                        className="px-3.5 py-1 rounded-full bg-white text-[12px] font-semibold text-violet-700 border border-white shadow-sm cursor-pointer hover:bg-violet-50"
+                      >
+                        Auto Straighten
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRotate90Deg((d) => (d + 90) % 360)}
+                        className="px-3 py-1 rounded-full bg-white/75 hover:bg-white text-[12px] font-medium text-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCw className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Rotate {rotate90Deg ? `${rotate90Deg}°` : '90°'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCleanScan((v) => !v)}
+                        className={`px-3.5 py-1 rounded-full text-[12px] font-semibold transition-all cursor-pointer ${
+                          cleanScan
+                            ? 'bg-slate-900 text-white shadow-sm'
+                            : 'bg-white/65 text-slate-700 hover:bg-white'
+                        }`}
+                      >
+                        Clean Scan
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <label className="flex items-center gap-2 text-[12px] font-medium text-slate-700">
+                        <span>Angle {affineAngle}°</span>
+                        <input
+                          type="range"
+                          min="-45"
+                          max="45"
+                          step="1"
+                          value={affineAngle}
+                          onChange={(e) => {
+                            setIsSliderScrubbing(true);
+                            setAffineAngle(parseInt(e.target.value, 10));
+                          }}
+                          className="glass-slider w-24 sm:w-28"
+                        />
+                      </label>
+                      <label className="flex items-center gap-2 text-[12px] font-medium text-slate-700">
+                        <span>Zoom {affineScale.toFixed(1)}×</span>
+                        <input
+                          type="range"
+                          min="1.0"
+                          max="2.0"
+                          step="0.05"
+                          value={affineScale}
+                          onChange={(e) => {
+                            setIsSliderScrubbing(true);
+                            setAffineScale(parseFloat(e.target.value));
+                          }}
+                          className="glass-slider w-20 sm:w-24"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setAffineFlip((v) => !v)}
+                        className={`px-3 py-1 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                          affineFlip
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-white/75 text-slate-700 hover:bg-white'
+                        }`}
+                      >
+                        <FlipHorizontal2 className="w-3.5 h-3.5" />
+                        <span>Mirror</span>
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+
+              {activeTool === 'compress' && (() => {
+                const origW = origWidthRef.current || insights?.dimensions?.originalWidth || 1280;
+                const origH = insights?.dimensions?.originalHeight || 854;
+                const widthChoices = RESOLUTION_PRESET_WIDTHS.filter((w) => w !== origW);
+
+                return (
+                  <>
+                    <div className="relative flex items-center">
+                      <select
+                        aria-label="Select Target Resolution"
+                        value={resolutionPreset}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setResolutionPreset(val);
+                          if (val === 'custom') {
+                            const cw = Math.min(3840, Math.round(origW * 1.5));
+                            const ch = Math.min(3840, Math.round(origH * 1.5));
+                            setCustomWidthDraft(String(cw));
+                            setCustomHeightDraft(String(ch));
+                            setAppliedCustomRes({ width: cw, height: ch });
+                          }
+                        }}
+                        className="appearance-none bg-white/85 hover:bg-white border border-white rounded-full pl-3.5 pr-8 py-1 text-[12px] font-semibold text-slate-800 shadow-xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-violet-400/50"
+                      >
+                        <option value="original">
+                          Original ({origW} × {origH})
+                        </option>
+                        <option value="scale:1.5">
+                          Increase 1.5× ({Math.min(3840, Math.round(origW * 1.5))} × {Math.min(3840, Math.round(origH * 1.5))})
+                        </option>
+                        <option value="scale:2">
+                          Increase 2× ({Math.min(3840, Math.round(origW * 2))} × {Math.min(3840, Math.round(origH * 2))})
+                        </option>
+                        {widthChoices.map((w) => {
+                          const h = Math.max(32, Math.round((w / Math.max(1, origW)) * origH));
+                          const tag = w > origW ? 'Upscale' : 'Resize';
+                          return (
+                            <option key={w} value={`width:${w}`}>
+                              {tag}: {w} × {h} px
+                            </option>
+                          );
+                        })}
+                        <option value="custom">Custom (W × H)…</option>
+                      </select>
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-500 pointer-events-none absolute right-2.5" />
+                    </div>
+
+                    {resolutionPreset === 'custom' && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const w = Math.max(64, Math.min(3840, parseInt(customWidthDraft, 10) || origW));
+                          const h = Math.max(64, Math.min(3840, parseInt(customHeightDraft, 10) || origH));
+                          setCustomWidthDraft(String(w));
+                          setCustomHeightDraft(String(h));
+                          setAppliedCustomRes({ width: w, height: h });
+                        }}
+                        className="flex items-center gap-1 bg-white/75 border border-white rounded-full px-2 py-0.5"
+                      >
+                        <input
+                          type="number"
+                          min="64"
+                          max="3840"
+                          value={customWidthDraft}
+                          onChange={(e) => setCustomWidthDraft(e.target.value)}
+                          aria-label="Custom Width"
+                          className="w-14 bg-transparent text-center text-[12px] font-semibold text-slate-900 focus:outline-none"
+                        />
+                        <span className="text-[11px] text-slate-400">×</span>
+                        <input
+                          type="number"
+                          min="64"
+                          max="3840"
+                          value={customHeightDraft}
+                          onChange={(e) => setCustomHeightDraft(e.target.value)}
+                          aria-label="Custom Height"
+                          className="w-14 bg-transparent text-center text-[12px] font-semibold text-slate-900 focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          className="px-2.5 py-0.5 rounded-full bg-slate-900 text-white text-[11px] font-semibold cursor-pointer hover:bg-slate-800"
+                        >
+                          Apply
+                        </button>
+                      </form>
+                    )}
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-[12px] font-medium text-slate-500">Smaller</span>
+                      <input
+                        type="range"
+                        min="35"
+                        max="95"
+                        step="1"
+                        value={optimizerQuality}
+                        onChange={(e) => {
+                          setIsSliderScrubbing(true);
+                          setOptimizerQuality(parseInt(e.target.value, 10));
+                        }}
+                        aria-label="Compression Quality"
+                        className="glass-slider w-24 sm:w-28"
+                      />
+                      <span className="text-[12px] font-medium text-slate-800">Sharper</span>
+                    </div>
+
+                    <div className="flex items-center gap-1 bg-white/55 rounded-full p-0.5 border border-white/80">
+                      {['webp', 'jpeg', 'png'].map((fmt) => (
+                        <button
+                          key={fmt}
+                          type="button"
+                          onClick={() => setOptimizerFormat(fmt)}
+                          className={`px-2.5 py-1 rounded-full text-[11.5px] font-semibold uppercase cursor-pointer ${
+                            optimizerFormat === fmt
+                              ? 'bg-white text-slate-950 shadow-sm'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          {fmt}
+                        </button>
+                      ))}
+                    </div>
+
+                    {fileSize?.compressedSizeLabel && (
+                      <span className="px-3 py-1 rounded-full bg-emerald-500/12 border border-emerald-500/25 text-[12px] font-semibold text-emerald-800 tabular-nums">
+                        {insights?.dimensions?.width ? `${insights.dimensions.width}×${insights.dimensions.height} • ` : ''}
+                        {fileSize.compressedSizeLabel}
+                        {fileSize.savedPercent > 0 ? ` (${fileSize.savedPercent}% Saved)` : ''}
+                      </span>
+                    )}
+                  </>
+                );
+              })()}
+
+              {activeTool === 'inpaint' && (
+                <>
+                  <div className="flex items-center gap-1 bg-white/55 rounded-full p-0.5 border border-white/80">
+                    {[
+                      { id: 'brush', label: 'Brush Erase' },
+                      { id: 'auto', label: 'Auto Remove Mark' },
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setInpaintMode(tab.id)}
+                        className={`px-3 py-1 rounded-full text-[12px] font-semibold cursor-pointer ${
+                          inpaintMode === tab.id
+                            ? 'bg-white text-slate-950 shadow-sm'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {inpaintMode === 'brush' ? (
+                    <>
+                      <label className="flex items-center gap-2 text-[12px] font-medium text-slate-700">
+                        <span>Brush {brushSizePx}px</span>
+                        <input
+                          type="range"
+                          min="12"
+                          max="76"
+                          step="2"
+                          value={brushSizePx}
+                          onChange={(e) => setBrushSizePx(parseInt(e.target.value, 10))}
+                          className="glass-slider w-24 sm:w-28"
+                        />
+                      </label>
+
+                      <span className="px-3 py-1 rounded-full bg-white/75 border border-white text-[11.5px] font-medium text-slate-600">
+                        {isSyncing
+                          ? 'Erasing mark...'
+                          : inpaintStrokes.length > 0
+                          ? `${inpaintStrokes.length} area${inpaintStrokes.length > 1 ? 's' : ''} cleaned`
+                          : 'Click or drag brush over watermark'}
+                      </span>
+
+                      {inpaintStrokes.length > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setInpaintStrokes((prev) => prev.slice(0, -1))}
+                            className="px-3 py-1 rounded-full bg-white text-[12px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            Undo Mark
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setInpaintStrokes([])}
+                            className="px-3 py-1 rounded-full bg-slate-900 text-white text-[12px] font-semibold cursor-pointer hover:bg-slate-800"
+                          >
+                            Clear All
+                          </button>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <label className="flex items-center gap-2 text-[12px] font-medium text-slate-700">
+                        <span>Sensitivity {inpaintSensitivity.toFixed(1)}</span>
+                        <input
+                          type="range"
+                          min="0.6"
+                          max="1.8"
+                          step="0.1"
+                          value={inpaintSensitivity}
+                          onChange={(e) => {
+                            setIsSliderScrubbing(true);
+                            setInpaintSensitivity(parseFloat(e.target.value));
+                          }}
+                          className="glass-slider w-24 sm:w-28"
+                        />
+                      </label>
+                      <span className="px-3 py-1 rounded-full bg-white/75 border border-white text-[11.5px] font-medium text-slate-600">
+                        Cleans faint white/gray text overlays
+                      </span>
+                    </>
+                  )}
+                </>
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </div>
+
         <motion.div
           layout
           transition={{ type: 'spring', stiffness: 280, damping: 30 }}
@@ -616,59 +1194,118 @@ export default function HeroCurtainStage({
             onPointerMove={handleStagePointerMove}
             onPointerUp={handleStagePointerUp}
             style={{
-              aspectRatio: '3 / 2',
-              maxHeight: isExpanded ? '72vh' : '540px',
+              aspectRatio: frameAspect,
+              width: isExpanded
+                ? `min(100%, calc(74vh * ${isPortrait ? 1.5 : stageRatio}))`
+                : '100%',
             }}
-            className="relative w-full mx-auto rounded-[22px] overflow-hidden bg-[#F5F3EE] select-none touch-none shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]"
+            className="relative mx-auto rounded-[22px] overflow-hidden bg-[#F5F3EE] select-none touch-none shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]"
           >
             {/* Original Layer */}
-            <img
-              src={activePhoto.src}
-              alt={activePhoto.title}
-              draggable={false}
-              className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-            />
+            <div className="absolute inset-0 w-full h-full flex items-center justify-center bg-[#F5F3EE] pointer-events-none">
+              {needsMatBackdrop && (
+                <img
+                  src={activePhoto.src}
+                  alt=""
+                  aria-hidden="true"
+                  draggable={false}
+                  className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-45"
+                />
+              )}
+              <img
+                src={activePhoto.src}
+                alt={activePhoto.title}
+                draggable={false}
+                onLoad={(e) => {
+                  const nw = e.currentTarget.naturalWidth;
+                  const nh = e.currentTarget.naturalHeight;
+                  if (nw && nh) setNaturalDims({ w: nw, h: nh });
+                }}
+                className={`relative z-10 w-full h-full ${imageFitClass}`}
+              />
+            </div>
 
             {/* Processed Output Layer */}
             <div
-              className={`absolute inset-0 w-full h-full ${
+              className={`absolute inset-0 w-full h-full flex items-center justify-center bg-[#F5F3EE] ${
                 isDraggingSplit ? '' : 'transition-[clip-path,opacity] duration-200 ease-out'
               }`}
               style={{
-                clipPath: `inset(0 0 0 ${effectiveSplit}%)`,
+                clipPath: `inset(0 0 0 ${splitPercent}%)`,
                 opacity: isPeekingOriginal ? 0 : 1,
               }}
             >
               {processedBase64 ? (
-                <img
-                  src={processedBase64}
-                  alt={activeMeta.label}
-                  draggable={false}
-                  className="w-full h-full object-cover pointer-events-none"
-                />
+                <>
+                  {needsMatBackdrop && (
+                    <img
+                      src={processedBase64}
+                      alt=""
+                      aria-hidden="true"
+                      draggable={false}
+                      className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-45 pointer-events-none"
+                    />
+                  )}
+                  <img
+                    src={processedBase64}
+                    alt={activeMeta.label}
+                    draggable={false}
+                    className={`relative z-10 w-full h-full ${imageFitClass} pointer-events-none`}
+                  />
+                </>
               ) : (
                 <div className="w-full h-full bg-gradient-to-br from-violet-50 via-[#FAF9F6] to-violet-100/70" />
               )}
             </div>
 
-            {/* 4-Corner Straighten Pins */}
-            {activeTool === 'transform' && transformTab === 'deskew' && !isPeekingOriginal && (
-              <PerspectivePinsOverlay
-                corners={corners}
-                onChangeCorners={setCorners}
-                frameRef={frameRef}
-              />
-            )}
+            {/* Exact Uncropped Photo Overlay Box (aligns corner pins & brush strokes 1:1 to photo) */}
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
+              <div
+                ref={photoBoxRef}
+                style={
+                  isPortrait
+                    ? {
+                        aspectRatio: `${stageW} / ${stageH}`,
+                        height: '100%',
+                        width: 'auto',
+                        maxWidth: '100%',
+                        maxHeight: '100%',
+                      }
+                    : { width: '100%', height: '100%' }
+                }
+                className="relative"
+              >
+                {activeTool === 'transform' && transformTab === 'deskew' && !isPeekingOriginal && (
+                  <PerspectivePinsOverlay
+                    corners={corners}
+                    onChangeCorners={setCorners}
+                    frameRef={photoBoxRef}
+                  />
+                )}
+
+                {activeTool === 'inpaint' && inpaintMode === 'brush' && !isPeekingOriginal && (
+                  <WatermarkBrushOverlay
+                    brushSizePx={brushSizePx}
+                    frameRef={photoBoxRef}
+                    imgWidth={stageW}
+                    imgHeight={stageH}
+                    onCommitStroke={(stroke) =>
+                      setInpaintStrokes((prev) => [...prev, stroke])
+                    }
+                  />
+                )}
+              </div>
+            </div>
 
             {/* Top Frame Pill Bar */}
             <div className="absolute top-3.5 inset-x-3.5 flex flex-wrap items-center justify-between gap-2 pointer-events-none z-30">
               <div className="flex items-center gap-2">
-                {effectiveSplit > 8 && (
+                {(isPeekingOriginal || splitPercent > 8) && (
                   <span className="liquid-glass-pill px-3 py-1 rounded-full text-[11.5px] font-semibold text-slate-800 tracking-tight">
                     {isPeekingOriginal ? 'Original (Space)' : 'Original'}
                   </span>
                 )}
-                {effectiveSplit < 92 && !isPeekingOriginal && (
+                {splitPercent < 92 && !isPeekingOriginal && (
                   <span className="liquid-glass-pill px-3 py-1 rounded-full text-[11.5px] font-semibold text-violet-700 tracking-tight inline-flex items-center gap-1.5">
                     <Sparkles className="w-3 h-3" />
                     <span>{activeMeta.label}</span>
@@ -748,24 +1385,41 @@ export default function HeroCurtainStage({
               </div>
             </div>
 
-            <div className="pointer-events-none absolute bottom-3 right-3.5 z-30 hidden sm:flex items-center gap-1.5 liquid-glass-pill px-2.5 py-1 rounded-full text-[11px] font-medium text-slate-700">
-              <Eye className="w-3 h-3 text-violet-600" />
-              <span>Hold Space to peek original</span>
-            </div>
-
-            {/* Split-Curtain Divider Handle */}
+            {/* Split-Curtain Divider Handle (docked left at 0%, drag right for side-by-side) */}
             <div
-              onPointerDown={handleSplitPointerDown}
-              style={{ left: `${effectiveSplit}%` }}
-              className={`absolute inset-y-0 -translate-x-1/2 w-8 flex items-center justify-center cursor-ew-resize z-30 group ${
+              style={{ left: `${splitPercent}%` }}
+              className={`pointer-events-none absolute inset-y-0 -translate-x-1/2 w-10 flex items-center justify-center z-30 ${
                 isDraggingSplit ? '' : 'transition-[left] duration-200 ease-out'
               }`}
             >
-              <div className="w-[1.5px] h-full bg-white/90 shadow-[0_0_16px_rgba(255,255,255,0.9),0_0_8px_rgba(124,58,237,0.25)]" />
+              <div
+                className={`w-[1.5px] h-full bg-white/90 shadow-[0_0_16px_rgba(255,255,255,0.9),0_0_8px_rgba(124,58,237,0.25)] transition-opacity ${
+                  splitPercent > 0 ? 'opacity-100' : 'opacity-45'
+                }`}
+              />
+              {splitPercent > 2 && (
+                <div
+                  onPointerDown={handleSplitPointerDown}
+                  onDoubleClick={() => setSplitPercent(0)}
+                  className="pointer-events-auto absolute top-14 bottom-14 w-7 cursor-ew-resize"
+                />
+              )}
               <motion.div
-                animate={{ scale: isDraggingSplit ? 1.14 : 1 }}
+                role="slider"
+                aria-label="Split comparison handle"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(splitPercent)}
+                title="Drag right to compare region • Double-click to dock left"
+                onPointerDown={handleSplitPointerDown}
+                onDoubleClick={() => setSplitPercent(0)}
+                whileHover={{ scale: 1.08 }}
+                animate={{
+                  scale: isDraggingSplit ? 1.14 : 1,
+                  x: splitPercent < 2 ? 22 : splitPercent > 98 ? -22 : 0,
+                }}
                 transition={{ type: 'spring', stiffness: 420, damping: 26 }}
-                className="absolute w-10 h-10 rounded-full liquid-glass-elevated flex items-center justify-center shadow-[0_8px_24px_rgba(15,23,42,0.18)] group-hover:scale-108 transition-transform"
+                className="pointer-events-auto absolute w-10 h-10 rounded-full liquid-glass-elevated flex items-center justify-center shadow-[0_8px_24px_rgba(15,23,42,0.18)] cursor-ew-resize select-none"
               >
                 <MoveHorizontal className="w-4 h-4 text-slate-800" />
               </motion.div>
@@ -790,279 +1444,11 @@ export default function HeroCurtainStage({
           </div>
         </motion.div>
 
-        {/* Clean Single-Row Active Tool Controls */}
-        <div className="mt-4 flex justify-center min-h-[48px]">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeTool}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-              className="liquid-glass rounded-full px-4 py-2 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 max-w-full"
-            >
-              {activeTool === 'enhance' && (
-                <>
-                  <div className="flex flex-wrap items-center justify-center gap-1 bg-white/50 rounded-full p-0.5 border border-white/80">
-                    {ENHANCE_PRESETS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => setEnhancePreset(preset.id)}
-                        className={`px-3 py-1 rounded-full text-[12px] font-medium transition-all cursor-pointer ${
-                          enhancePreset === preset.id
-                            ? 'bg-white text-slate-950 shadow-sm font-semibold'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                  <label className="flex items-center gap-2 text-[12px] font-medium text-slate-700 pl-1">
-                    <span>Strength</span>
-                    <input
-                      type="range"
-                      min="0.4"
-                      max="1.8"
-                      step="0.05"
-                      value={enhanceStrength}
-                      onChange={(e) => {
-                        setIsSliderScrubbing(true);
-                        setEnhanceStrength(parseFloat(e.target.value));
-                      }}
-                      className="glass-slider w-24 sm:w-28"
-                    />
-                  </label>
-                </>
-              )}
-
-              {activeTool === 'transform' && (
-                <>
-                  <div className="flex items-center gap-1 bg-white/55 rounded-full p-0.5 border border-white/80">
-                    {[
-                      { id: 'deskew', label: '4-Corner Straighten' },
-                      { id: 'affine', label: 'Rotate & Mirror' },
-                    ].map((tab) => (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setTransformTab(tab.id)}
-                        className={`px-3 py-1 rounded-full text-[12px] font-semibold cursor-pointer ${
-                          transformTab === tab.id
-                            ? 'bg-white text-slate-950 shadow-sm'
-                            : 'text-slate-600'
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {transformTab === 'deskew' ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCorners(activePhoto?.defaultCorners || DOCUMENT_DEFAULT_CORNERS)
-                        }
-                        className="px-3.5 py-1 rounded-full bg-white text-[12px] font-semibold text-violet-700 border border-white shadow-sm cursor-pointer hover:bg-violet-50"
-                      >
-                        Auto Straighten
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setRotate90Deg((d) => (d + 90) % 360)}
-                        className="px-3 py-1 rounded-full bg-white/75 hover:bg-white text-[12px] font-medium text-slate-800 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <RotateCw className="w-3.5 h-3.5 text-slate-500" />
-                        <span>Rotate {rotate90Deg ? `${rotate90Deg}°` : '90°'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCleanScan((v) => !v)}
-                        className={`px-3.5 py-1 rounded-full text-[12px] font-semibold transition-all cursor-pointer ${
-                          cleanScan
-                            ? 'bg-slate-900 text-white shadow-sm'
-                            : 'bg-white/65 text-slate-700 hover:bg-white'
-                        }`}
-                      >
-                        Clean Scan
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <label className="flex items-center gap-2 text-[12px] font-medium text-slate-700">
-                        <span>Angle {affineAngle}°</span>
-                        <input
-                          type="range"
-                          min="-45"
-                          max="45"
-                          step="1"
-                          value={affineAngle}
-                          onChange={(e) => {
-                            setIsSliderScrubbing(true);
-                            setAffineAngle(parseInt(e.target.value, 10));
-                          }}
-                          className="glass-slider w-28 sm:w-36"
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => setAffineFlip((v) => !v)}
-                        className={`px-3 py-1 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
-                          affineFlip
-                            ? 'bg-slate-900 text-white'
-                            : 'bg-white/75 text-slate-700 hover:bg-white'
-                        }`}
-                      >
-                        <FlipHorizontal2 className="w-3.5 h-3.5" />
-                        <span>Mirror</span>
-                      </button>
-                    </>
-                  )}
-                </>
-              )}
-
-              {activeTool === 'compress' && (() => {
-                const origW = insights?.dimensions?.originalWidth || 1280;
-                const origH = insights?.dimensions?.originalHeight || 854;
-                const widthChoices = RESOLUTION_PRESET_WIDTHS.filter((w) => w < origW);
-
-                return (
-                  <>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[12px] font-medium text-slate-500">Smaller</span>
-                      <input
-                        type="range"
-                        min="35"
-                        max="92"
-                        step="1"
-                        value={optimizerQuality}
-                        onChange={(e) => {
-                          setIsSliderScrubbing(true);
-                          setOptimizerQuality(parseInt(e.target.value, 10));
-                        }}
-                        aria-label="Compression Quality"
-                        className="glass-slider w-28 sm:w-36"
-                      />
-                      <span className="text-[12px] font-medium text-slate-800">Sharper</span>
-                    </div>
-
-                    <div className="relative flex items-center">
-                      <select
-                        aria-label="Select Target Resolution"
-                        value={resolutionPreset}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setResolutionPreset(val);
-                          if (val === 'custom') {
-                            const cw = Math.max(120, Math.round(origW * 0.5));
-                            const ch = Math.max(120, Math.round(origH * 0.5));
-                            setCustomWidthDraft(String(cw));
-                            setCustomHeightDraft(String(ch));
-                            setAppliedCustomRes({ width: cw, height: ch });
-                          }
-                        }}
-                        className="appearance-none bg-white/85 hover:bg-white border border-white rounded-full pl-3.5 pr-8 py-1 text-[12px] font-semibold text-slate-800 shadow-xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-violet-400/50"
-                      >
-                        <option value="original">
-                          Original ({origW} × {origH})
-                        </option>
-                        {widthChoices.map((w) => {
-                          const h = Math.max(32, Math.round((w / Math.max(1, origW)) * origH));
-                          return (
-                            <option key={w} value={String(w)}>
-                              {w} × {h} px
-                            </option>
-                          );
-                        })}
-                        <option value="custom">Custom (W × H)…</option>
-                      </select>
-                      <ChevronDown className="w-3.5 h-3.5 text-slate-500 pointer-events-none absolute right-2.5" />
-                    </div>
-
-                    {resolutionPreset === 'custom' && (
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          const w = Math.max(64, Math.min(2400, parseInt(customWidthDraft, 10) || origW));
-                          const h = Math.max(64, Math.min(2400, parseInt(customHeightDraft, 10) || origH));
-                          setCustomWidthDraft(String(w));
-                          setCustomHeightDraft(String(h));
-                          setAppliedCustomRes({ width: w, height: h });
-                        }}
-                        className="flex items-center gap-1 bg-white/75 border border-white rounded-full px-2 py-0.5"
-                      >
-                        <input
-                          type="number"
-                          min="64"
-                          max="2400"
-                          value={customWidthDraft}
-                          onChange={(e) => setCustomWidthDraft(e.target.value)}
-                          aria-label="Custom Width"
-                          className="w-14 bg-transparent text-center text-[12px] font-semibold text-slate-900 focus:outline-none"
-                        />
-                        <span className="text-[11px] text-slate-400">×</span>
-                        <input
-                          type="number"
-                          min="64"
-                          max="2400"
-                          value={customHeightDraft}
-                          onChange={(e) => setCustomHeightDraft(e.target.value)}
-                          aria-label="Custom Height"
-                          className="w-14 bg-transparent text-center text-[12px] font-semibold text-slate-900 focus:outline-none"
-                        />
-                        <button
-                          type="submit"
-                          className="px-2.5 py-0.5 rounded-full bg-slate-900 text-white text-[11px] font-semibold cursor-pointer hover:bg-slate-800"
-                        >
-                          Apply
-                        </button>
-                      </form>
-                    )}
-
-                    <div className="flex items-center gap-1 bg-white/55 rounded-full p-0.5 border border-white/80">
-                      {['webp', 'jpeg'].map((fmt) => (
-                        <button
-                          key={fmt}
-                          type="button"
-                          onClick={() => setOptimizerFormat(fmt)}
-                          className={`px-3 py-1 rounded-full text-[11.5px] font-semibold uppercase cursor-pointer ${
-                            optimizerFormat === fmt
-                              ? 'bg-white text-slate-950 shadow-sm'
-                              : 'text-slate-600'
-                          }`}
-                        >
-                          {fmt}
-                        </button>
-                      ))}
-                    </div>
-
-                    {fileSize?.compressedSizeLabel && (
-                      <span className="px-3 py-1 rounded-full bg-emerald-500/12 border border-emerald-500/25 text-[12px] font-semibold text-emerald-800 tabular-nums">
-                        {fileSize.compressedSizeLabel}
-                        {fileSize.savedPercent > 0 ? ` • ${fileSize.savedPercent}% Saved` : ''}
-                      </span>
-                    )}
-                  </>
-                );
-              })()}
-            </motion.div>
-          </AnimatePresence>
-        </div>
-
-        {/* Clean 3-Tool Dock */}
-        <EffectDock activeTool={activeTool} onSelectTool={onSelectTool} />
-
-        {/* Single Unified Insights + Model & Benefit Panel */}
+        {/* Single Unified Insights Panel */}
         <ImageInsightsStrip
           insights={insights}
           fileSize={fileSize}
-          activeStages={activeStages}
-          activeTool={activeTool}
           isLoading={isSyncing}
-          onCopyColor={(hex) => onNotify?.(`Copied ${hex}`, 'check')}
         />
       </div>
     </section>

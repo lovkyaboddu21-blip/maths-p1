@@ -124,6 +124,13 @@ export async function compressImageRequest(imageSource, params = {}, signal) {
 }
 
 /**
+ * POST /api/inpaint (Read + Matrix Watermark/Spot Inpainting + Analyze)
+ */
+export async function inpaintImageRequest(imageSource, params = {}, signal) {
+  return postWithStaticFallback('/inpaint', imageSource, params, signal);
+}
+
+/**
  * POST /api/color-transfer (Color Mood Match + Analyze)
  */
 export async function colorTransferRequest(

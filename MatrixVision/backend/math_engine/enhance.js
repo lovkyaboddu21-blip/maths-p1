@@ -259,6 +259,136 @@ export function applyToneAdjustments(tensor, opts = {}) {
   };
 }
 
+const COLOR_MATRIX_PRESETS = {
+  golden_warm: {
+    mat: [1.08, 0.04, -0.02, 0.01, 1.02, 0.0, -0.02, 0.01, 0.88],
+    bias: [10, 4, -8],
+    scaleFactor: 0.72,
+  },
+  cool_matte: {
+    mat: [0.92, 0.02, 0.04, 0.0, 0.96, 0.04, 0.02, 0.04, 1.08],
+    bias: [8, 10, 14],
+    scaleFactor: 0.72,
+  },
+  sepia: {
+    mat: [0.393, 0.769, 0.189, 0.349, 0.686, 0.168, 0.272, 0.534, 0.131],
+    bias: [0, 0, 0],
+    scaleFactor: 0.82,
+  },
+};
+
+function applyColorMatrixPreset(tensor, mode, strength) {
+  const cfg = COLOR_MATRIX_PRESETS[mode];
+  const { width, height, R, G, B } = tensor;
+  const count = width * height;
+  const blend = Math.max(0.15, Math.min(1.0, strength * cfg.scaleFactor));
+  const inv = 1 - blend;
+  const [m0, m1, m2, m3, m4, m5, m6, m7, m8] = cfg.mat;
+  const [b0, b1, b2] = cfg.bias;
+
+  const outR = new Float32Array(count);
+  const outG = new Float32Array(count);
+  const outB = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const r = R[i];
+    const g = G[i];
+    const b = B[i];
+    const tr = m0 * r + m1 * g + m2 * b + b0;
+    const tg = m3 * r + m4 * g + m5 * b + b1;
+    const tb = m6 * r + m7 * g + m8 * b + b2;
+    outR[i] = clampVal(inv * r + blend * tr);
+    outG[i] = clampVal(inv * g + blend * tg);
+    outB[i] = clampVal(inv * b + blend * tb);
+  }
+  return {
+    ...tensor,
+    R: outR,
+    G: outG,
+    B: outB,
+    enhanceMeta: { mode, strength },
+  };
+}
+
+function applyLuminanceSplitOrCurve(tensor, mode, strength) {
+  const { width, height, R, G, B } = tensor;
+  const count = width * height;
+  const blend = Math.max(0.2, Math.min(1.0, strength * 0.78));
+  const inv = 1 - blend;
+  const outR = new Float32Array(count);
+  const outG = new Float32Array(count);
+  const outB = new Float32Array(count);
+
+  if (mode === 'cinematic') {
+    const cFactor = (259 * (18 + 255)) / (255 * (259 - 18));
+    for (let i = 0; i < count; i++) {
+      let r = cFactor * (R[i] - 128) + 128;
+      let g = cFactor * (G[i] - 128) + 128;
+      let b = cFactor * (B[i] - 128) + 128;
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const t = Math.max(0, Math.min(1, lum / 255));
+      if (t < 0.5) {
+        const sh = 1 - 2 * t;
+        r -= 14 * sh;
+        g += 4 * sh;
+        b += 20 * sh;
+      } else {
+        const hi = 2 * t - 1;
+        r += 18 * hi;
+        g += 6 * hi;
+        b -= 15 * hi;
+      }
+      const l2 = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      r = l2 + 1.12 * (r - l2);
+      g = l2 + 1.12 * (g - l2);
+      b = l2 + 1.12 * (b - l2);
+      outR[i] = clampVal(inv * R[i] + blend * r);
+      outG[i] = clampVal(inv * G[i] + blend * g);
+      outB[i] = clampVal(inv * B[i] + blend * b);
+    }
+  } else if (mode === 'film_fade') {
+    const blackLift = 22 * Math.min(1.4, strength);
+    for (let i = 0; i < count; i++) {
+      const lum = 0.2126 * R[i] + 0.7152 * G[i] + 0.0722 * B[i];
+      const lift = lum < 140 ? blackLift * Math.pow(1 - lum / 140, 1.4) : 0;
+      let r = R[i] + lift + 7;
+      let g = G[i] + lift + 3;
+      let b = B[i] + lift - 5;
+      const l2 = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      r = l2 + 0.88 * (r - l2);
+      g = l2 + 0.88 * (g - l2);
+      b = l2 + 0.88 * (b - l2);
+      outR[i] = clampVal(inv * R[i] + blend * r);
+      outG[i] = clampVal(inv * G[i] + blend * g);
+      outB[i] = clampVal(inv * B[i] + blend * b);
+    }
+  } else {
+    // Low-light shadow gamma lift (Y^gamma, gamma < 1 lifts darks naturally)
+    const gamma = Math.max(0.48, 1 - 0.34 * Math.min(1.4, strength));
+    for (let i = 0; i < count; i++) {
+      const lum = 0.2126 * R[i] + 0.7152 * G[i] + 0.0722 * B[i];
+      const targetLum = 255 * Math.pow(Math.max(0, Math.min(1, lum / 255)), gamma) + 8;
+      if (lum < 4) {
+        outR[i] = clampVal(R[i] + targetLum * 0.4);
+        outG[i] = clampVal(G[i] + targetLum * 0.4);
+        outB[i] = clampVal(B[i] + targetLum * 0.4);
+      } else {
+        const ratio = targetLum / lum;
+        outR[i] = clampVal(inv * R[i] + blend * clampVal(R[i] * ratio));
+        outG[i] = clampVal(inv * G[i] + blend * clampVal(G[i] * ratio));
+        outB[i] = clampVal(inv * B[i] + blend * clampVal(B[i] * ratio));
+      }
+    }
+  }
+
+  return {
+    ...tensor,
+    R: outR,
+    G: outG,
+    B: outB,
+    enhanceMeta: { mode, strength },
+  };
+}
+
 /**
  * Applies the selected Enhancement filter or preset.
  */
@@ -271,6 +401,53 @@ export function applyEnhanceStage(tensor, options = {}) {
 
   if (mode === 'tone_adjust') {
     return applyToneAdjustments(tensor, options);
+  }
+
+  if (COLOR_MATRIX_PRESETS[mode]) {
+    return applyColorMatrixPreset(tensor, mode, strength);
+  }
+
+  if (mode === 'cinematic' || mode === 'film_fade' || mode === 'low_light') {
+    return applyLuminanceSplitOrCurve(tensor, mode, strength);
+  }
+
+  if (mode === 'auto_enhance') {
+    const out = applyToneAdjustments(tensor, {
+      brightness: 4,
+      contrast: 14 * Math.min(1.4, strength),
+      saturation: 1.12,
+      sharpness: 0.35 * Math.min(1.4, strength),
+      denoise: 0,
+      autoLevels: true,
+    });
+    out.enhanceMeta = { mode: 'auto_enhance', strength };
+    return out;
+  }
+
+  if (mode === 'airy_clean') {
+    const out = applyToneAdjustments(tensor, {
+      brightness: 14 * Math.min(1.4, strength),
+      contrast: 6,
+      saturation: 1.04,
+      sharpness: 0.15,
+      denoise: 0.25,
+      autoLevels: false,
+    });
+    out.enhanceMeta = { mode: 'airy_clean', strength };
+    return out;
+  }
+
+  if (mode === 'portrait_glow') {
+    const out = applyToneAdjustments(tensor, {
+      brightness: 7 * Math.min(1.4, strength),
+      contrast: 8 * Math.min(1.4, strength),
+      saturation: 1.08,
+      sharpness: 0.15,
+      denoise: 0.4 * Math.min(1.4, strength),
+      autoLevels: false,
+    });
+    out.enhanceMeta = { mode: 'portrait_glow', strength };
+    return out;
   }
 
   if (mode === 'vivid_hdr') {

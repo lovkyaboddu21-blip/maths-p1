@@ -15,6 +15,7 @@ import { readImageBuffer, encodeTensorToOutput, formatBytesLabel } from '../math
 import { applyAffineTransform, applyPerspectiveDeskew } from '../math_engine/transform.js';
 import { applyEnhanceStage } from '../math_engine/enhance.js';
 import { applyCompressStage } from '../math_engine/compress.js';
+import { applyInpaintStage } from '../math_engine/inpaint.js';
 import { analyzeImageTensor } from '../math_engine/analyze.js';
 import { applyColorMoodTransfer } from '../math_engine/colorTransfer.js';
 
@@ -237,7 +238,7 @@ router.post('/compress', upload.single('image'), async (req, res, next) => {
     const targetHeight = req.body.targetHeight ? Number(req.body.targetHeight) : undefined;
     const exactDimensions = parseBool(req.body.exactDimensions, false);
     const maxDim = Number(
-      req.body.maxDim ?? (resolutionScale || targetWidth || targetHeight ? 1800 : 840)
+      req.body.maxDim ?? (resolutionScale || targetWidth || targetHeight ? 3840 : 1440)
     );
     const tensor = await readImageBuffer(req.file?.buffer, {
       maxDim,
@@ -247,11 +248,17 @@ router.post('/compress', upload.single('image'), async (req, res, next) => {
       exactDimensions,
     });
 
+    const isEnlarging =
+      tensor.width > tensor.originalWidth || tensor.height > tensor.originalHeight;
     const rank = Number(req.body.rank ?? 24);
     const quality = Number(req.body.quality ?? 74);
-    const dctRetention = Number(req.body.dctRetention ?? 0.8);
     const format = req.body.format || 'webp';
-    const skipSvd = parseBool(req.body.skipSvd, false);
+    const dctRetention = isEnlarging ? 1.0 : Number(req.body.dctRetention ?? 0.8);
+    const skipSvd =
+      parseBool(req.body.skipSvd, false) ||
+      isEnlarging ||
+      format === 'png' ||
+      tensor.width * tensor.height > 2200000;
 
     const { tensor: compressedTensor, encoded, metrics } = await applyCompressStage(tensor, {
       rank,
@@ -275,6 +282,52 @@ router.post('/compress', upload.single('image'), async (req, res, next) => {
       dimensions: insights.dimensions,
       fileSize: buildFileSizeMetrics(tensor.originalBytes, encoded.bytes),
       compression: metrics,
+      insights,
+      timingMs: Number((performance.now() - t0).toFixed(1)),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/inpaint
+ * Stage 1 (Read) + Matrix Laplace/Texture Inpainting (Brush Mask or Auto Overlay Removal) + Stage 5 (Analyze)
+ */
+router.post('/inpaint', upload.single('image'), async (req, res, next) => {
+  try {
+    const t0 = performance.now();
+    const tensor = await readImageBuffer(req.file?.buffer, { maxDim: 1440 });
+
+    const mode = req.body.mode || 'brush';
+    const strokes = parseJson(req.body.strokes, []);
+    const sensitivity = Number(req.body.sensitivity ?? 1.0);
+
+    const inpainted = applyInpaintStage(tensor, {
+      mode,
+      strokes,
+      sensitivity,
+    });
+
+    const nativeOutFmt =
+      tensor.format === 'jpeg' || tensor.format === 'jpg'
+        ? 'jpeg'
+        : tensor.format === 'webp'
+        ? 'webp'
+        : 'png';
+    const encoded = await encodeTensorToOutput(inpainted, {
+      format: req.body.format || nativeOutFmt,
+      quality: Number(req.body.quality ?? 90),
+    });
+    const insights = analyzeImageTensor(inpainted);
+
+    res.json({
+      stagesExecuted: ['Read', 'Enhance', 'Analyze'],
+      imageBase64: encoded.dataUrl,
+      format: encoded.format,
+      dimensions: insights.dimensions,
+      fileSize: buildFileSizeMetrics(tensor.originalBytes, encoded.bytes),
+      inpaintMeta: inpainted.inpaintMeta,
       insights,
       timingMs: Number((performance.now() - t0).toFixed(1)),
     });

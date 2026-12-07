@@ -34,16 +34,21 @@ async function decodeBlobToTensor(blob, opts = {}) {
   const maxDim = opts.maxDim || 1440;
 
   if (opts.targetWidth && opts.targetHeight && opts.exactDimensions) {
-    w = Math.max(32, Math.min(2000, Math.round(opts.targetWidth)));
-    h = Math.max(32, Math.min(2000, Math.round(opts.targetHeight)));
+    w = Math.max(32, Math.min(3840, Math.round(opts.targetWidth)));
+    h = Math.max(32, Math.min(3840, Math.round(opts.targetHeight)));
   } else if (opts.targetWidth) {
-    w = Math.min(originalWidth, Math.max(32, Math.round(opts.targetWidth)));
+    w = Math.min(3840, Math.max(32, Math.round(opts.targetWidth)));
     h = Math.max(32, Math.round((w / Math.max(1, originalWidth)) * originalHeight));
-  } else if (opts.resolutionScale && opts.resolutionScale > 0 && opts.resolutionScale <= 1) {
-    const capRatio = Math.min(1, 1400 / Math.max(originalWidth, originalHeight));
-    const eff = opts.resolutionScale * capRatio;
-    w = Math.max(32, Math.round(originalWidth * eff));
-    h = Math.max(32, Math.round(originalHeight * eff));
+  } else if (opts.resolutionScale && opts.resolutionScale > 0 && opts.resolutionScale <= 3.0) {
+    if (opts.resolutionScale > 1.0) {
+      w = Math.min(3840, Math.max(32, Math.round(originalWidth * opts.resolutionScale)));
+      h = Math.min(3840, Math.max(32, Math.round(originalHeight * opts.resolutionScale)));
+    } else {
+      const capRatio = Math.min(1, 1440 / Math.max(originalWidth, originalHeight));
+      const eff = opts.resolutionScale * capRatio;
+      w = Math.max(32, Math.round(originalWidth * eff));
+      h = Math.max(32, Math.round(originalHeight * eff));
+    }
   } else if (Math.max(w, h) > maxDim) {
     const ratio = maxDim / Math.max(w, h);
     w = Math.round(w * ratio);
@@ -54,6 +59,8 @@ async function decodeBlobToTensor(blob, opts = {}) {
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(bitmap, 0, 0, w, h);
   bitmap.close?.();
 
@@ -279,28 +286,124 @@ function applyBrowserEnhance(tensor, params = {}) {
     return { ...tensor, R: outR, G: outG, B: outB };
   }
 
-  const br = mode === 'vivid_hdr' ? 6 : mode === 'scan_cleanup' ? 16 : mode === 'soft_film' ? 10 : Number(params.brightness ?? 0);
-  const ct = mode === 'vivid_hdr' || mode === 'bw_editorial' ? 24 : mode === 'scan_cleanup' ? 32 : Number(params.contrast ?? 0);
-  const sat = mode === 'bw_editorial' ? 0 : mode === 'vivid_hdr' ? 1.28 : Number(params.saturation ?? 1.0);
+  let srcR = R;
+  let srcG = G;
+  let srcB = B;
+  if (params.autoLevels === true || params.autoLevels === 'true' || mode === 'auto_enhance' || mode === 'vivid_hdr' || mode === 'bw_editorial') {
+    const hist = new Uint32Array(256);
+    const Y = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const y = 0.2126 * R[i] + 0.7152 * G[i] + 0.0722 * B[i];
+      Y[i] = y;
+      hist[clampByte(y)]++;
+    }
+    let acc = 0;
+    let yLow = 0;
+    let yHigh = 255;
+    let foundLow = false;
+    for (let b = 0; b < 256; b++) {
+      acc += hist[b];
+      if (!foundLow && acc >= count * 0.015) {
+        yLow = b;
+        foundLow = true;
+      }
+      if (acc >= count * 0.985) {
+        yHigh = b;
+        break;
+      }
+    }
+    const invSpan = 255 / Math.max(12, yHigh - yLow);
+    srcR = new Float32Array(count);
+    srcG = new Float32Array(count);
+    srcB = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const lum = Math.max(1, Y[i]);
+      const targetLum = Math.max(0, Math.min(255, (Y[i] - yLow) * invSpan));
+      const scaleLum = Y[i] < 3 ? 1 : targetLum / lum;
+      srcR[i] = clampByte(R[i] * scaleLum);
+      srcG[i] = clampByte(G[i] * scaleLum);
+      srcB[i] = clampByte(B[i] * scaleLum);
+    }
+  }
+
+  const matrixPresets = {
+    golden_warm: { mat: [1.08, 0.04, -0.02, 0.01, 1.02, 0.0, -0.02, 0.01, 0.88], bias: [10, 4, -8], factor: 0.72 },
+    cool_matte: { mat: [0.92, 0.02, 0.04, 0.0, 0.96, 0.04, 0.02, 0.04, 1.08], bias: [8, 10, 14], factor: 0.72 },
+    sepia: { mat: [0.393, 0.769, 0.189, 0.349, 0.686, 0.168, 0.272, 0.534, 0.131], bias: [0, 0, 0], factor: 0.82 },
+  };
+  if (matrixPresets[mode]) {
+    const { mat: [m0, m1, m2, m3, m4, m5, m6, m7, m8], bias: [b0, b1, b2], factor } = matrixPresets[mode];
+    const blend = Math.max(0.15, Math.min(1.0, strength * factor));
+    const inv = 1 - blend;
+    const outR = new Float32Array(count), outG = new Float32Array(count), outB = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const r = R[i], g = G[i], b = B[i];
+      outR[i] = clampByte(inv * r + blend * (m0 * r + m1 * g + m2 * b + b0));
+      outG[i] = clampByte(inv * g + blend * (m3 * r + m4 * g + m5 * b + b1));
+      outB[i] = clampByte(inv * b + blend * (m6 * r + m7 * g + m8 * b + b2));
+    }
+    return { ...tensor, R: outR, G: outG, B: outB };
+  }
+
+  if (mode === 'cinematic' || mode === 'film_fade' || mode === 'low_light') {
+    const blend = Math.max(0.2, Math.min(1.0, strength * 0.78));
+    const inv = 1 - blend;
+    const cFac = (259 * (18 + 255)) / (255 * (259 - 18));
+    const blackLift = 22 * Math.min(1.4, strength);
+    const gamma = Math.max(0.48, 1 - 0.34 * Math.min(1.4, strength));
+    const outR = new Float32Array(count), outG = new Float32Array(count), outB = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      let r = R[i], g = G[i], b = B[i];
+      if (mode === 'cinematic') {
+        r = cFac * (r - 128) + 128; g = cFac * (g - 128) + 128; b = cFac * (b - 128) + 128;
+        const t = Math.max(0, Math.min(1, (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255));
+        if (t < 0.5) { const sh = 1 - 2 * t; r -= 14 * sh; g += 4 * sh; b += 20 * sh; }
+        else { const hi = 2 * t - 1; r += 18 * hi; g += 6 * hi; b -= 15 * hi; }
+        const l2 = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        r = l2 + 1.12 * (r - l2); g = l2 + 1.12 * (g - l2); b = l2 + 1.12 * (b - l2);
+      } else if (mode === 'film_fade') {
+        const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const lift = lum < 140 ? blackLift * Math.pow(1 - lum / 140, 1.4) : 0;
+        r += lift + 7; g += lift + 3; b += lift - 5;
+        const l2 = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        r = l2 + 0.88 * (r - l2); g = l2 + 0.88 * (g - l2); b = l2 + 0.88 * (b - l2);
+      } else {
+        const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const targetLum = 255 * Math.pow(Math.max(0, Math.min(1, lum / 255)), gamma) + 8;
+        const ratio = lum < 4 ? 1 : targetLum / lum;
+        r = lum < 4 ? r + targetLum * 0.4 : r * ratio;
+        g = lum < 4 ? g + targetLum * 0.4 : g * ratio;
+        b = lum < 4 ? b + targetLum * 0.4 : b * ratio;
+      }
+      outR[i] = clampByte(inv * R[i] + blend * r);
+      outG[i] = clampByte(inv * G[i] + blend * g);
+      outB[i] = clampByte(inv * B[i] + blend * b);
+    }
+    return { ...tensor, R: outR, G: outG, B: outB };
+  }
+
+  const br = mode === 'vivid_hdr' ? 6 : mode === 'auto_enhance' ? 4 : mode === 'airy_clean' ? 14 * Math.min(1.4, strength) : mode === 'portrait_glow' ? 9 * Math.min(1.4, strength) : mode === 'scan_cleanup' ? 16 : mode === 'soft_film' ? 10 : Number(params.brightness ?? 0) * 1.35;
+  const ct = mode === 'vivid_hdr' || mode === 'bw_editorial' ? 24 : mode === 'auto_enhance' ? 14 * Math.min(1.4, strength) : mode === 'portrait_glow' ? 8 * Math.min(1.4, strength) : mode === 'airy_clean' ? 6 : mode === 'scan_cleanup' ? 32 : Number(params.contrast ?? 0);
+  const sat = mode === 'bw_editorial' ? 0 : mode === 'vivid_hdr' ? 1.28 : mode === 'auto_enhance' ? 1.12 : mode === 'portrait_glow' ? 1.08 : mode === 'airy_clean' ? 1.04 : Number(params.saturation ?? 1.0);
   const cFactor = (259 * (ct + 255)) / (255 * (259 - Math.min(250, ct)));
 
   let outR = new Float32Array(count), outG = new Float32Array(count), outB = new Float32Array(count);
   for (let i = 0; i < count; i++) {
-    let r = cFactor * (R[i] + br - 128) + 128;
-    let g = cFactor * (G[i] + br - 128) + 128;
-    let b = cFactor * (B[i] + br - 128) + 128;
+    let r = cFactor * (srcR[i] + br - 128) + 128;
+    let g = cFactor * (srcG[i] + br - 128) + 128;
+    let b = cFactor * (srcB[i] + br - 128) + 128;
     const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     outR[i] = clampByte(l + sat * (r - l));
     outG[i] = clampByte(l + sat * (g - l));
     outB[i] = clampByte(l + sat * (b - l));
   }
 
-  if (mode === 'gaussian' || mode === 'soft_film') {
+  if (mode === 'gaussian' || mode === 'soft_film' || mode === 'portrait_glow') {
     const k = [1/16,2/16,1/16,2/16,4/16,2/16,1/16,2/16,1/16];
     outR = convolve3x3(outR, width, height, k);
     outG = convolve3x3(outG, width, height, k);
     outB = convolve3x3(outB, width, height, k);
-  } else if (mode === 'sharpen' || mode === 'scan_cleanup' || Number(params.sharpness ?? 0) > 0.2) {
+  } else if (mode === 'sharpen' || mode === 'scan_cleanup' || mode === 'auto_enhance' || Number(params.sharpness ?? 0) > 0.2) {
     const k = [0, -0.4, 0, -0.4, 2.6, -0.4, 0, -0.4, 0];
     outR = convolve3x3(outR, width, height, k);
     outG = convolve3x3(outG, width, height, k);
@@ -356,6 +459,187 @@ function applyBrowserMood(tensor, presetName = 'golden-hour', intensity = 0.85) 
   return { ...tensor, R: outR, G: outG, B: outB };
 }
 
+function applyBrowserInpaint(tensor, params = {}) {
+  const { width, height, R, G, B } = tensor;
+  const count = width * height;
+  const mode = String(params.mode || 'brush').toLowerCase();
+  const strokes = Array.isArray(params.strokes)
+    ? params.strokes
+    : typeof params.strokes === 'string'
+    ? JSON.parse(params.strokes || '[]')
+    : [];
+
+  const raw = new Uint8Array(count);
+  let hits = 0;
+
+  if (mode === 'auto') {
+    const sens = Number(params.sensitivity ?? 1.0);
+    const Y = new Float32Array(count);
+    for (let i = 0; i < count; i++) Y[i] = 0.2126 * R[i] + 0.7152 * G[i] + 0.0722 * B[i];
+    const rad = Math.max(4, Math.min(8, Math.round(Math.min(width, height) * 0.008)));
+    const minPass = new Float32Array(count);
+    const openPass = new Float32Array(count);
+    for (let y = 0; y < height; y++) {
+      const rIdx = y * width;
+      for (let x = 0; x < width; x++) {
+        let mn = 255;
+        for (let k = Math.max(0, x - rad); k <= Math.min(width - 1, x + rad); k++) {
+          if (Y[rIdx + k] < mn) mn = Y[rIdx + k];
+        }
+        minPass[rIdx + x] = mn;
+      }
+    }
+    for (let y = 0; y < height; y++) {
+      const rIdx = y * width;
+      for (let x = 0; x < width; x++) {
+        let mx = 0;
+        for (let ky = Math.max(0, y - rad); ky <= Math.min(height - 1, y + rad); ky++) {
+          const val = minPass[ky * width + x];
+          if (val > mx) mx = val;
+        }
+        openPass[rIdx + x] = mx;
+      }
+    }
+    const thresh = Math.max(18, Math.round(42 - sens * 12));
+    const cornerXLo = Math.floor(width * 0.16);
+    const cornerXHi = Math.floor(width * 0.84);
+    const cornerYLo = Math.floor(height * 0.16);
+    const cornerYHi = Math.floor(height * 0.84);
+    const cornerRad = Math.max(10, Math.min(20, Math.round(Math.min(width, height) * 0.028)));
+
+    for (let y = 0; y < height; y++) {
+      const inCornerY = y < cornerYLo || y >= cornerYHi;
+      const rIdx = y * width;
+      for (let x = 0; x < width; x++) {
+        const i = rIdx + x;
+        const th = Y[i] - openPass[i];
+        const chroma = Math.max(R[i], G[i], B[i]) - Math.min(R[i], G[i], B[i]);
+        if (th >= thresh && Y[i] >= 115 && (chroma < 34 || th >= thresh + 24)) {
+          raw[i] = 1;
+          hits++;
+          continue;
+        }
+        if (inCornerY && (x < cornerXLo || x >= cornerXHi) && Y[i] >= 72 && chroma < 28) {
+          let bgMin = 255;
+          for (let ky = Math.max(0, y - cornerRad); ky <= Math.min(height - 1, y + cornerRad); ky += 2) {
+            const kr = ky * width;
+            for (let kx = Math.max(0, x - cornerRad); kx <= Math.min(width - 1, x + cornerRad); kx += 2) {
+              if (Y[kr + kx] < bgMin) bgMin = Y[kr + kx];
+            }
+          }
+          if (Y[i] - bgMin >= thresh) {
+            raw[i] = 1;
+            hits++;
+          }
+        }
+      }
+    }
+    if (hits >= count * 0.45) return tensor;
+  } else {
+    for (const stroke of strokes) {
+      const pts = stroke?.points;
+      if (!Array.isArray(pts) || pts.length === 0) continue;
+      const rPx = Math.max(3, Math.min(width * 0.25, (Number(stroke.radius) || 0.025) * width));
+      const rSq = rPx * rPx;
+      const stamp = (cx, cy) => {
+        for (let y = Math.max(0, Math.floor(cy - rPx)); y <= Math.min(height - 1, Math.ceil(cy + rPx)); y++) {
+          const dy = y - cy;
+          const row = y * width;
+          for (let x = Math.max(0, Math.floor(cx - rPx)); x <= Math.min(width - 1, Math.ceil(cx + rPx)); x++) {
+            const dx = x - cx;
+            if (dx * dx + dy * dy <= rSq) {
+              if (!raw[row + x]) hits++;
+              raw[row + x] = 1;
+            }
+          }
+        }
+      };
+      for (let i = 0; i < pts.length; i++) {
+        const x0 = pts[i][0] * width, y0 = pts[i][1] * height;
+        stamp(x0, y0);
+        if (i + 1 < pts.length) {
+          const x1 = pts[i + 1][0] * width, y1 = pts[i + 1][1] * height;
+          const dist = Math.hypot(x1 - x0, y1 - y0);
+          const steps = Math.max(1, Math.ceil(dist / Math.max(1.5, rPx * 0.35)));
+          for (let s = 1; s < steps; s++) stamp(x0 + (x1 - x0) * (s / steps), y0 + (y1 - y0) * (s / steps));
+        }
+      }
+    }
+  }
+
+  if (hits === 0) return tensor;
+
+  const mask = new Uint8Array(raw);
+  for (let y = 1; y < height - 1; y++) {
+    const row = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const idx = row + x;
+      if (!raw[idx] && (raw[idx - 1] || raw[idx + 1] || raw[idx - width] || raw[idx + width])) mask[idx] = 1;
+    }
+  }
+
+  const outR = new Float32Array(R), outG = new Float32Array(G), outB = new Float32Array(B);
+  const dist = new Int32Array(count);
+  const queue = new Int32Array(count);
+  const maskedIndices = [];
+  let head = 0, tail = 0;
+
+  for (let i = 0; i < count; i++) dist[i] = mask[i] ? -1 : 0;
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const idx = row + x;
+      if (dist[idx] !== -1) continue;
+      if ((x > 0 && dist[idx - 1] === 0) || (x + 1 < width && dist[idx + 1] === 0) || (y > 0 && dist[idx - width] === 0) || (y + 1 < height && dist[idx + width] === 0)) {
+        dist[idx] = 1;
+        queue[tail++] = idx;
+      }
+    }
+  }
+
+  const dxA = [-1, 1, 0, 0, -1, 1, -1, 1], dyA = [0, 0, -1, 1, -1, -1, 1, 1];
+  while (head < tail) {
+    const idx = queue[head++];
+    maskedIndices.push(idx);
+    const x = idx % width, y = (idx - x) / width, d = dist[idx];
+    let sR = 0, sG = 0, sB = 0, wS = 0;
+    for (let k = 0; k < 8; k++) {
+      const nx = x + dxA[k], ny = y + dyA[k];
+      if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+      const nIdx = ny * width + nx;
+      if (dist[nIdx] === -1) {
+        dist[nIdx] = d + 1;
+        queue[tail++] = nIdx;
+      } else if (dist[nIdx] < d) {
+        const w = k < 4 ? 1 : 0.7;
+        sR += outR[nIdx] * w; sG += outG[nIdx] * w; sB += outB[nIdx] * w; wS += w;
+      }
+    }
+    if (wS > 0) {
+      outR[idx] = sR / wS; outG[idx] = sG / wS; outB[idx] = sB / wS;
+    }
+  }
+
+  for (let sweep = 0; sweep < 36; sweep++) {
+    for (let m = 0; m < maskedIndices.length; m++) {
+      const idx = maskedIndices[m], x = idx % width, y = (idx - x) / width;
+      const l = x > 0 ? idx - 1 : idx, r = x + 1 < width ? idx + 1 : idx;
+      const u = y > 0 ? idx - width : idx, d = y + 1 < height ? idx + width : idx;
+      outR[idx] = -0.6 * outR[idx] + 0.4 * (outR[l] + outR[r] + outR[u] + outR[d]);
+      outG[idx] = -0.6 * outG[idx] + 0.4 * (outG[l] + outG[r] + outG[u] + outG[d]);
+      outB[idx] = -0.6 * outB[idx] + 0.4 * (outB[l] + outB[r] + outB[u] + outB[d]);
+    }
+  }
+
+  for (let m = 0; m < maskedIndices.length; m++) {
+    const idx = maskedIndices[m];
+    outR[idx] = clampByte(outR[idx]);
+    outG[idx] = clampByte(outG[idx]);
+    outB[idx] = clampByte(outB[idx]);
+  }
+  return { ...tensor, R: outR, G: outG, B: outB };
+}
+
 export async function runClientFallback(endpoint, blob, params = {}) {
   const tensor = await decodeBlobToTensor(blob, params);
 
@@ -378,6 +662,9 @@ export async function runClientFallback(endpoint, blob, params = {}) {
   } else if (endpoint === '/compress') {
     if (working.width !== working.originalWidth) stagesExecuted.push('Transform');
     stagesExecuted.push('Compress');
+  } else if (endpoint === '/inpaint') {
+    working = applyBrowserInpaint(working, params);
+    stagesExecuted.push('Enhance');
   } else if (endpoint === '/pipeline') {
     if (params.applyTransform || (params.angleDeg && Number(params.angleDeg) !== 0)) {
       working = applyBrowserTransform(working, params);

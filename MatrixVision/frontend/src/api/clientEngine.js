@@ -476,36 +476,48 @@ function applyBrowserInpaint(tensor, params = {}) {
     const sens = Number(params.sensitivity ?? 1.0);
     const Y = new Float32Array(count);
     for (let i = 0; i < count; i++) Y[i] = 0.2126 * R[i] + 0.7152 * G[i] + 0.0722 * B[i];
-    const rad = Math.max(4, Math.min(8, Math.round(Math.min(width, height) * 0.008)));
-    const minPass = new Float32Array(count);
-    const openPass = new Float32Array(count);
-    for (let y = 0; y < height; y++) {
-      const rIdx = y * width;
-      for (let x = 0; x < width; x++) {
-        let mn = 255;
-        for (let k = Math.max(0, x - rad); k <= Math.min(width - 1, x + rad); k++) {
-          if (Y[rIdx + k] < mn) mn = Y[rIdx + k];
+    const minDim = Math.min(width, height);
+    const rad = Math.max(4, Math.min(10, Math.round(minDim * 0.008)));
+    const cornerRad = Math.max(18, Math.min(44, Math.round(minDim * 0.055)));
+
+    const minMax1D = (src, r, isMax) => {
+      const tmp = new Float32Array(count);
+      const out = new Float32Array(count);
+      for (let y = 0; y < height; y++) {
+        const row = y * width;
+        for (let x = 0; x < width; x++) {
+          let acc = src[row + Math.max(0, x - r)];
+          const x1 = Math.min(width - 1, x + r);
+          for (let k = Math.max(0, x - r) + 1; k <= x1; k++) {
+            if (isMax ? src[row + k] > acc : src[row + k] < acc) acc = src[row + k];
+          }
+          tmp[row + x] = acc;
         }
-        minPass[rIdx + x] = mn;
       }
-    }
-    for (let y = 0; y < height; y++) {
-      const rIdx = y * width;
-      for (let x = 0; x < width; x++) {
-        let mx = 0;
-        for (let ky = Math.max(0, y - rad); ky <= Math.min(height - 1, y + rad); ky++) {
-          const val = minPass[ky * width + x];
-          if (val > mx) mx = val;
+      for (let y = 0; y < height; y++) {
+        const row = y * width;
+        const y0 = Math.max(0, y - r);
+        const y1 = Math.min(height - 1, y + r);
+        for (let x = 0; x < width; x++) {
+          let acc = tmp[y0 * width + x];
+          for (let ky = y0 + 1; ky <= y1; ky++) {
+            const val = tmp[ky * width + x];
+            if (isMax ? val > acc : val < acc) acc = val;
+          }
+          out[row + x] = acc;
         }
-        openPass[rIdx + x] = mx;
       }
-    }
-    const thresh = Math.max(18, Math.round(42 - sens * 12));
-    const cornerXLo = Math.floor(width * 0.16);
-    const cornerXHi = Math.floor(width * 0.84);
-    const cornerYLo = Math.floor(height * 0.16);
-    const cornerYHi = Math.floor(height * 0.84);
-    const cornerRad = Math.max(10, Math.min(20, Math.round(Math.min(width, height) * 0.028)));
+      return out;
+    };
+
+    const openPass = minMax1D(minMax1D(Y, rad, false), rad, true);
+    const cornerOpenPass = minMax1D(minMax1D(Y, cornerRad, false), cornerRad, true);
+    const thresh = Math.max(20, Math.round(44 - sens * 12));
+    const cornerThresh = Math.max(12, Math.round(28 - sens * 10));
+    const cornerXLo = Math.floor(width * 0.22);
+    const cornerXHi = Math.floor(width * 0.78);
+    const cornerYLo = Math.floor(height * 0.22);
+    const cornerYHi = Math.floor(height * 0.78);
 
     for (let y = 0; y < height; y++) {
       const inCornerY = y < cornerYLo || y >= cornerYHi;
@@ -514,20 +526,14 @@ function applyBrowserInpaint(tensor, params = {}) {
         const i = rIdx + x;
         const th = Y[i] - openPass[i];
         const chroma = Math.max(R[i], G[i], B[i]) - Math.min(R[i], G[i], B[i]);
-        if (th >= thresh && Y[i] >= 115 && (chroma < 34 || th >= thresh + 24)) {
+        if (th >= thresh && Y[i] >= 155 && (chroma < 24 || th >= thresh + 28)) {
           raw[i] = 1;
           hits++;
           continue;
         }
-        if (inCornerY && (x < cornerXLo || x >= cornerXHi) && Y[i] >= 72 && chroma < 28) {
-          let bgMin = 255;
-          for (let ky = Math.max(0, y - cornerRad); ky <= Math.min(height - 1, y + cornerRad); ky += 2) {
-            const kr = ky * width;
-            for (let kx = Math.max(0, x - cornerRad); kx <= Math.min(width - 1, x + cornerRad); kx += 2) {
-              if (Y[kr + kx] < bgMin) bgMin = Y[kr + kx];
-            }
-          }
-          if (Y[i] - bgMin >= thresh) {
+        if (inCornerY && (x < cornerXLo || x >= cornerXHi)) {
+          const cTh = Y[i] - cornerOpenPass[i];
+          if (cTh >= cornerThresh && Y[i] >= 48 && (chroma < 38 || cTh >= cornerThresh + 18)) {
             raw[i] = 1;
             hits++;
           }
@@ -569,13 +575,39 @@ function applyBrowserInpaint(tensor, params = {}) {
 
   if (hits === 0) return tensor;
 
-  const mask = new Uint8Array(raw);
-  for (let y = 1; y < height - 1; y++) {
-    const row = y * width;
-    for (let x = 1; x < width - 1; x++) {
-      const idx = row + x;
-      if (!raw[idx] && (raw[idx - 1] || raw[idx + 1] || raw[idx - width] || raw[idx + width])) mask[idx] = 1;
+  const dilatePass = (src) => {
+    const out = new Uint8Array(src);
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      for (let x = 0; x < width; x++) {
+        const idx = row + x;
+        if (!src[idx] && ((x > 0 && src[idx - 1]) || (x + 1 < width && src[idx + 1]) || (y > 0 && src[idx - width]) || (y + 1 < height && src[idx + width]))) {
+          out[idx] = 1;
+        }
+      }
     }
+    return out;
+  };
+  const erodePass = (src) => {
+    const out = new Uint8Array(src);
+    for (let y = 1; y < height - 1; y++) {
+      const row = y * width;
+      for (let x = 1; x < width - 1; x++) {
+        const idx = row + x;
+        if (src[idx] && (!src[idx - 1] || !src[idx + 1] || !src[idx - width] || !src[idx + width])) {
+          out[idx] = 0;
+        }
+      }
+    }
+    return out;
+  };
+
+  let mask = new Uint8Array(raw);
+  if (mode === 'auto') {
+    const passes = hits < count * 0.16 ? 4 : 2;
+    for (let p = 0; p < passes; p++) mask = dilatePass(mask);
+  } else {
+    mask = erodePass(dilatePass(dilatePass(dilatePass(mask))));
   }
 
   const outR = new Float32Array(R), outG = new Float32Array(G), outB = new Float32Array(B);

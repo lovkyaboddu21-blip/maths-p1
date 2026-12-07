@@ -9,13 +9,11 @@ import BrandMark from '../components/BrandMark';
 
 export default function HomePage() {
   const [showIntroScene, setShowIntroScene] = useState(true);
-  const [activeTool, setActiveTool] = useState('adjust');
+  const [activeTool, setActiveTool] = useState('enhance');
   const [activePhoto, setActivePhoto] = useState(SAMPLE_PHOTOS[0]);
   const [uploadedPhotos, setUploadedPhotos] = useState([]);
   const [isExpanded, setIsExpanded] = useState(false);
   const [toasts, setToasts] = useState([]);
-  const [batchSignal, setBatchSignal] = useState(0);
-  const [batchCount, setBatchCount] = useState(0);
 
   const stageContainerRef = useRef(null);
 
@@ -24,7 +22,7 @@ export default function HomePage() {
     setToasts((prev) => [...prev.slice(-2), { id, message, kind }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 2800);
+    }, 2600);
   }, []);
 
   const handleUploadFile = useCallback((file) => {
@@ -34,7 +32,6 @@ export default function HomePage() {
       id: `upload-${Date.now()}`,
       title: cleanName,
       subtitle: 'Custom Photo',
-      category: 'Uploaded Image',
       src: objectUrl,
       file,
     };
@@ -83,9 +80,7 @@ export default function HomePage() {
             isExpanded={isExpanded}
             onToggleCanvas={handleToggleCanvas}
             onNavigate={handleNavigate}
-            onTriggerBatch={() => setBatchSignal((n) => n + 1)}
             onOpen3DIntro={() => setShowIntroScene(true)}
-            batchCount={batchCount}
           />
 
           <motion.main
@@ -103,8 +98,6 @@ export default function HomePage() {
               isExpanded={isExpanded}
               stageContainerRef={stageContainerRef}
               onNotify={notify}
-              batchSignal={batchSignal}
-              onBatchCountChange={setBatchCount}
             />
           </motion.main>
 
@@ -115,7 +108,7 @@ export default function HomePage() {
                 <span>MatrixVision Studio</span>
                 <span className="text-slate-400 font-normal">&bull;</span>
                 <span className="font-sans font-normal text-slate-500">
-                  Read &bull; Transform &bull; Enhance &bull; Compress &bull; Analyze
+                  Interactive Image Processing &amp; Matrix Representation
                 </span>
               </div>
 

@@ -31,7 +31,7 @@ async function decodeBlobToTensor(blob, opts = {}) {
 
   let w = originalWidth;
   let h = originalHeight;
-  const maxDim = opts.maxDim || 760;
+  const maxDim = opts.maxDim || 1440;
 
   if (opts.targetWidth && opts.targetHeight && opts.exactDimensions) {
     w = Math.max(32, Math.min(2000, Math.round(opts.targetWidth)));
@@ -393,9 +393,15 @@ export async function runClientFallback(endpoint, blob, params = {}) {
     if (params.applyCompress) stagesExecuted.push('Compress');
   }
 
+  const defaultFmt =
+    working.format === 'jpeg' || working.format === 'jpg'
+      ? 'jpeg'
+      : working.format === 'webp'
+      ? 'webp'
+      : 'png';
   const enc = await encodeTensor(working, {
-    format: params.format || 'png',
-    quality: Number(params.quality ?? 82),
+    format: params.format || defaultFmt,
+    quality: Number(params.quality ?? 88),
   });
   const insights = analyzeBrowserTensor(working);
   stagesExecuted.push('Analyze');

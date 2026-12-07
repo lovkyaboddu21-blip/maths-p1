@@ -7,38 +7,34 @@ import {
   Check,
   Copy,
 } from 'lucide-react';
+import { STUDIO_TOOLS } from '../data/samples';
 
-/**
- * Clean fixed-height Image Insights Strip displaying live Read, Compress, and Analyze outputs
- * with zero layout shift.
- */
 export default function ImageInsightsStrip({
   insights,
   fileSize,
   activeStages = [],
+  activeTool = 'enhance',
   isLoading = false,
   onCopyColor,
 }) {
   const [copiedHex, setCopiedHex] = useState('');
-  const [histChannel, setHistChannel] = useState('luma');
 
   const dims = insights?.dimensions;
   const origW = dims?.originalWidth || dims?.width;
   const origH = dims?.originalHeight || dims?.height;
   const outW = dims?.width || origW;
   const outH = dims?.height || origH;
-  const isRescaled = Boolean(origW && outW && (outW !== origW || outH !== origH));
-  const origFormat = (dims?.format || 'png').toUpperCase();
+  const isResized = Boolean(origW && outW && (outW !== origW || outH !== origH));
+  const outFormat = (fileSize?.format || dims?.format || 'png').toUpperCase();
 
   const origSizeLabel = fileSize?.originalSizeLabel || insights?.fileSize?.originalSizeLabel || '—';
   const outSizeLabel = fileSize?.compressedSizeLabel || fileSize?.outputSizeLabel || origSizeLabel;
   const savedPct = typeof fileSize?.savedPercent === 'number' ? fileSize.savedPercent : 0;
 
   const contrastScore = insights?.contrastScore ?? null;
-  const contrastLabel = insights?.contrastLabel || 'Analyzing';
   const edgeDensityPct = insights?.edgeDensityPct ?? null;
-  const rawBins = insights?.histograms?.[histChannel] || insights?.histograms?.luma || [];
   const palette = insights?.dominantPalette || [];
+  const toolMeta = STUDIO_TOOLS.find((t) => t.id === activeTool) || STUDIO_TOOLS[0];
 
   const handleCopy = async (hex) => {
     try {
@@ -54,10 +50,10 @@ export default function ImageInsightsStrip({
   return (
     <div
       id="insights"
-      className="mt-4 liquid-glass-elevated specular-rim rounded-[26px] px-4 py-3.5 sm:px-5 transition-opacity duration-200"
+      className="mt-4 liquid-glass-elevated specular-rim rounded-[26px] px-4 py-4 sm:px-5 transition-opacity duration-200 scroll-mt-24"
     >
       {/* Top 5-Stage Pipeline Ribbon */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-900/6">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3.5 border-b border-slate-900/6">
         <span className="text-[11.5px] font-semibold tracking-tight text-slate-500 uppercase">
           Live Image Insights
         </span>
@@ -82,26 +78,26 @@ export default function ImageInsightsStrip({
         </div>
       </div>
 
-      {/* 4 Fixed-Height Insight Cards (Zero Layout Shift) */}
+      {/* 4 Clean Single-Line Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        {/* 1. Resolution & Format (Read Stage) */}
-        <div className="rounded-2xl bg-white/75 border border-white/90 px-3.5 py-2.5 min-h-[76px] flex flex-col justify-between shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+        {/* 1. Resolution */}
+        <div className="rounded-2xl bg-white/80 border border-white px-3.5 py-3 min-h-[78px] flex flex-col justify-between shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
           <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
             <span className="inline-flex items-center gap-1.5">
               <Maximize className="w-3.5 h-3.5 text-violet-600" />
               Resolution
             </span>
             <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold">
-              {origFormat}
+              {outFormat}
             </span>
           </div>
-          <div className="font-display text-[15.5px] font-bold tracking-tight text-slate-900 tabular-nums truncate">
-            {isRescaled ? (
+          <div className="font-display text-[16px] font-bold tracking-tight text-slate-900 tabular-nums whitespace-nowrap">
+            {isResized ? (
               <>
                 <span className="text-slate-400 font-medium">
                   {origW}×{origH}
                 </span>
-                <span className="mx-1 text-slate-400">&rarr;</span>
+                <span className="mx-1.5 text-slate-400">&rarr;</span>
                 <span>
                   {outW}×{outH} px
                 </span>
@@ -116,8 +112,8 @@ export default function ImageInsightsStrip({
           </div>
         </div>
 
-        {/* 2. Size & Reduction (Read -> Compress) */}
-        <div className="rounded-2xl bg-white/75 border border-white/90 px-3.5 py-2.5 min-h-[76px] flex flex-col justify-between shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+        {/* 2. File Size */}
+        <div className="rounded-2xl bg-white/80 border border-white px-3.5 py-3 min-h-[78px] flex flex-col justify-between shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
           <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
             <span className="inline-flex items-center gap-1.5">
               <HardDrive className="w-3.5 h-3.5 text-violet-600" />
@@ -129,95 +125,50 @@ export default function ImageInsightsStrip({
               </span>
             ) : (
               <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-semibold">
-                Lossless Frame
+                Output Weight
               </span>
             )}
           </div>
-          <div className="font-display text-[16px] font-bold tracking-tight text-slate-900 tabular-nums truncate">
-            {fileSize?.compressedSizeLabel ? (
+          <div className="font-display text-[16px] font-bold tracking-tight text-slate-900 tabular-nums whitespace-nowrap">
+            {fileSize?.compressedSizeLabel && savedPct > 0 ? (
               <>
                 <span className="text-slate-400 font-medium">{origSizeLabel}</span>
                 <span className="mx-1.5 text-slate-400">&rarr;</span>
                 <span>{outSizeLabel}</span>
               </>
             ) : (
-              origSizeLabel
+              outSizeLabel
             )}
           </div>
         </div>
 
-        {/* 3. Contrast & Edge Density + Interactive RGB/Luma Histogram (Analyze Stage) */}
-        <div className="rounded-2xl bg-white/75 border border-white/90 px-3.5 py-2.5 min-h-[76px] flex flex-col justify-between shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+        {/* 3. Contrast & Edge Density */}
+        <div className="rounded-2xl bg-white/80 border border-white px-3.5 py-3 min-h-[78px] flex flex-col justify-between shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
           <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
             <span className="inline-flex items-center gap-1.5">
               <SlidersHorizontal className="w-3.5 h-3.5 text-violet-600" />
               Contrast &amp; Edges
             </span>
-            <div className="flex items-center gap-1">
-              {[
-                { id: 'luma', label: 'L', color: 'bg-violet-500' },
-                { id: 'r', label: 'R', color: 'bg-rose-500' },
-                { id: 'g', label: 'G', color: 'bg-emerald-500' },
-                { id: 'b', label: 'B', color: 'bg-sky-500' },
-              ].map((ch) => (
-                <button
-                  key={ch.id}
-                  type="button"
-                  onClick={() => setHistChannel(ch.id)}
-                  title={`Show ${ch.id.toUpperCase()} channel histogram`}
-                  className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold cursor-pointer transition-colors ${
-                    histChannel === ch.id
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 text-slate-500 hover:text-slate-900'
-                  }`}
-                >
-                  {ch.label}
-                </button>
-              ))}
-            </div>
           </div>
-          <div className="flex items-end justify-between gap-3">
-            <div className="font-display text-[15px] font-bold tracking-tight text-slate-900 tabular-nums">
-              {contrastScore !== null ? (
-                <>
-                  <span>{contrastScore}/100</span>
-                  <span className="mx-1.5 text-slate-300 font-normal">&bull;</span>
-                  <span className="text-violet-700">{edgeDensityPct ?? 0}% Edges</span>
-                </>
-              ) : (
-                contrastLabel
-              )}
-            </div>
-
-            {/* Interactive 16-bar Channel Histogram Sparkline */}
-            <div className="flex items-end gap-[1.5px] h-5 w-16 shrink-0" aria-hidden="true">
-              {(rawBins.length > 0 ? rawBins.filter((_, i) => i % 2 === 0) : new Array(16).fill(0.25)).map(
-                (val, i) => (
-                  <div
-                    key={i}
-                    style={{ height: `${Math.max(18, Math.round(val * 100))}%` }}
-                    className={`flex-1 rounded-t-sm transition-colors ${
-                      histChannel === 'r'
-                        ? 'bg-rose-500/65'
-                        : histChannel === 'g'
-                        ? 'bg-emerald-500/65'
-                        : histChannel === 'b'
-                        ? 'bg-sky-500/65'
-                        : 'bg-violet-500/55'
-                    }`}
-                  />
-                )
-              )}
-            </div>
+          <div className="font-display text-[15px] font-bold tracking-tight text-slate-900 tabular-nums whitespace-nowrap">
+            {contrastScore !== null ? (
+              <>
+                <span>Contrast {contrastScore}/100</span>
+                <span className="mx-1.5 text-slate-300 font-normal">&bull;</span>
+                <span className="text-violet-700">{edgeDensityPct ?? 0}% Edges</span>
+              </>
+            ) : (
+              '—'
+            )}
           </div>
         </div>
 
-        {/* 4. Dominant Color Swatches (Analyze Stage) */}
-        <div className="rounded-2xl bg-white/75 border border-white/90 px-3.5 py-2.5 min-h-[76px] flex flex-col justify-between shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+        {/* 4. Dominant Colors */}
+        <div className="rounded-2xl bg-white/80 border border-white px-3.5 py-3 min-h-[78px] flex flex-col justify-between shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
           <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
             <span className="inline-flex items-center gap-1.5">
               <Palette className="w-3.5 h-3.5 text-violet-600" />
-              Extracted Palette
+              Dominant Colors
             </span>
             <span className="text-[10.5px] text-slate-400">Click to copy</span>
           </div>
@@ -231,7 +182,7 @@ export default function ImageInsightsStrip({
                     key={swatch.hex}
                     type="button"
                     onClick={() => handleCopy(swatch.hex)}
-                    title={`${swatch.hex} (${swatch.sharePct}%) — Click to copy`}
+                    title={`${swatch.hex} — Click to copy`}
                     className="group relative flex-1 h-7 rounded-lg border border-black/10 shadow-xs cursor-pointer transition-transform hover:-translate-y-0.5 flex items-center justify-center"
                     style={{ backgroundColor: swatch.hex }}
                   >
@@ -249,6 +200,22 @@ export default function ImageInsightsStrip({
               <div className="h-7 w-full rounded-lg bg-slate-100 animate-pulse" />
             )}
           </div>
+        </div>
+      </div>
+
+      {/* Clear Model, Process & Real-World Benefit Summary for Active Stage */}
+      <div className="mt-3.5 pt-3 border-t border-slate-900/6 grid grid-cols-1 md:grid-cols-3 gap-2.5 text-[12px] text-slate-600">
+        <div>
+          <span className="font-semibold text-slate-900">Math Model: </span>
+          <span>{toolMeta.modelName}</span>
+        </div>
+        <div>
+          <span className="font-semibold text-slate-900">Process: </span>
+          <span>{toolMeta.processSummary}</span>
+        </div>
+        <div>
+          <span className="font-semibold text-slate-900">Benefit: </span>
+          <span>{toolMeta.benefitSummary}</span>
         </div>
       </div>
     </div>

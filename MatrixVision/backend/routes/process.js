@@ -94,7 +94,7 @@ router.get('/health', (_req, res) => {
 router.post('/inspect', upload.single('image'), async (req, res, next) => {
   try {
     const t0 = performance.now();
-    const tensor = await readImageBuffer(req.file?.buffer, { maxDim: 760 });
+    const tensor = await readImageBuffer(req.file?.buffer, { maxDim: 1440 });
     const insights = analyzeImageTensor(tensor);
 
     res.json({
@@ -114,7 +114,7 @@ router.post('/inspect', upload.single('image'), async (req, res, next) => {
 router.post('/transform', upload.single('image'), async (req, res, next) => {
   try {
     const t0 = performance.now();
-    const tensor = await readImageBuffer(req.file?.buffer, { maxDim: 840 });
+    const tensor = await readImageBuffer(req.file?.buffer, { maxDim: 1440 });
 
     const srcCorners = parseJson(req.body.srcCorners ?? req.body.srcPts, null);
     const matrix = parseJson(req.body.matrix, null);
@@ -142,9 +142,15 @@ router.post('/transform', upload.single('image'), async (req, res, next) => {
       });
     }
 
+    const nativeOutFmt =
+      tensor.format === 'jpeg' || tensor.format === 'jpg'
+        ? 'jpeg'
+        : tensor.format === 'webp'
+        ? 'webp'
+        : 'png';
     const encoded = await encodeTensorToOutput(transformed, {
-      format: req.body.format || 'png',
-      quality: Number(req.body.quality ?? 88),
+      format: req.body.format || nativeOutFmt,
+      quality: Number(req.body.quality ?? 90),
     });
     const insights = analyzeImageTensor(transformed);
 
@@ -170,7 +176,7 @@ router.post('/transform', upload.single('image'), async (req, res, next) => {
 router.post('/enhance', upload.single('image'), async (req, res, next) => {
   try {
     const t0 = performance.now();
-    const tensor = await readImageBuffer(req.file?.buffer, { maxDim: 840 });
+    const tensor = await readImageBuffer(req.file?.buffer, { maxDim: 1440 });
 
     const mode = req.body.mode || req.body.preset || 'sharpen';
     const strength = Number(req.body.strength ?? 1.0);
@@ -192,8 +198,14 @@ router.post('/enhance', upload.single('image'), async (req, res, next) => {
       autoLevels: req.body.autoLevels,
     });
 
+    const nativeOutFmt =
+      tensor.format === 'jpeg' || tensor.format === 'jpg'
+        ? 'jpeg'
+        : tensor.format === 'webp'
+        ? 'webp'
+        : 'png';
     const encoded = await encodeTensorToOutput(enhanced, {
-      format: req.body.format || 'png',
+      format: req.body.format || nativeOutFmt,
       quality: Number(req.body.quality ?? 90),
     });
     const insights = analyzeImageTensor(enhanced);
@@ -346,7 +358,7 @@ router.post(
       const srcFile = req.files?.image?.[0] || req.file;
       const tRead = performance.now();
       let working = await readImageBuffer(srcFile?.buffer, {
-        maxDim: Number(req.body.maxDim ?? 840),
+        maxDim: Number(req.body.maxDim ?? 1440),
         targetWidth: req.body.targetWidth ? Number(req.body.targetWidth) : undefined,
         targetHeight: req.body.targetHeight ? Number(req.body.targetHeight) : undefined,
         exactDimensions: parseBool(req.body.exactDimensions, false),
@@ -496,8 +508,14 @@ router.post(
         stagesExecuted.push('Compress');
         stageTimingsMs.Compress = Number((performance.now() - tComp).toFixed(1));
       } else {
+        const nativeOutFmt =
+          working.format === 'jpeg' || working.format === 'jpg'
+            ? 'jpeg'
+            : working.format === 'webp'
+            ? 'webp'
+            : 'png';
         encoded = await encodeTensorToOutput(working, {
-          format: req.body.format || 'png',
+          format: req.body.format || nativeOutFmt,
           quality: compQuality,
         });
       }
